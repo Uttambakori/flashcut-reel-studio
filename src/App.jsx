@@ -1,76 +1,128 @@
 import React, { useState, useEffect, useRef } from "react";
-import Header from "./components/Header";
-import CanvasPreview from "./components/CanvasPreview";
-import UnifiedTimeline from "./components/UnifiedTimeline";
-import FileManager from "./components/FileManager";
+import StudioHeader from "./components/StudioHeader";
+import StudioSidebar from "./components/StudioSidebar";
+import StudioViewport from "./components/StudioViewport";
+import StudioInspector from "./components/StudioInspector";
+import StudioTimeline from "./components/StudioTimeline";
+import OnboardingTourModal from "./components/OnboardingTourModal";
+import ProjectManagerModal from "./components/ProjectManagerModal";
 import ItemEditorModal from "./components/ItemEditorModal";
 import ExportModal from "./components/ExportModal";
 import { SAMPLE_IMAGES } from "./utils/sampleImages";
-import { calculateTimeline, ASPECT_RATIOS } from "./utils/canvasRenderer";
-import { AudioPlayer } from "./utils/audioEngine";
-import { decodeAudioData } from "./utils/audioEngine";
-import {
-  UploadCloud,
-  FolderArchive,
-  Music,
-  Sliders,
-  ArrowRight,
-  Sparkles,
-  Crop,
-  Layers,
-  ChevronDown,
-  ChevronUp,
-} from "lucide-react";
+import { ASPECT_RATIOS } from "./utils/canvasRenderer";
+import { AudioPlayer, decodeAudioData } from "./utils/audioEngine";
+import { detectBeats, snapImagesToBeats } from "./utils/beatDetector";
 
 export default function App() {
-  // Theme state: 'light' or 'dark'
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem("kinetic-theme") || "light";
+  // 1. Projects & Saved State (Figma-Style Project System)
+  const [projects, setProjects] = useState(() => {
+    const saved = localStorage.getItem("flashcut_saved_projects_v2");
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {}
+    }
+    return [
+      {
+        id: "proj-default",
+        title: "Tokyo Editorial Reel #01",
+        itemCount: 9,
+        duration: 1.8,
+        updatedAt: "Just now",
+      },
+    ];
   });
 
-  useEffect(() => {
-    localStorage.setItem("kinetic-theme", theme);
-    const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-  }, [theme]);
+  const [currentProjectId, setCurrentProjectId] = useState("proj-default");
+  const [projectTitle, setProjectTitle] = useState("Tokyo Editorial Reel #01");
 
-  // State
-  const [items, setItems] = useState([]);
+  // 2. Media Items State (Initializes with 9 Curated Editorial & 4:1 Midjourney Master Artworks)
+  const [items, setItems] = useState(() => {
+    const savedItems = localStorage.getItem("flashcut_current_items_v2");
+    if (savedItems) {
+      try {
+        const parsed = JSON.parse(savedItems);
+        if (parsed && parsed.length > 0) return parsed;
+      } catch (e) {}
+    }
+    return SAMPLE_IMAGES;
+  });
+
+  const [activeItemIndex, setActiveItemIndex] = useState(0);
   const [imageElements, setImageElements] = useState(new Map());
-  const [globalDuration, setGlobalDuration] = useState(0.20);
+
+  // 3. Framing & Aspect Ratio Settings
   const [aspectRatioKey, setAspectRatioKey] = useState("9:16");
   const [fitMode, setFitMode] = useState("ambient-blur");
+  const [globalDuration, setGlobalDuration] = useState(0.20);
   const [transitionEffect, setTransitionEffect] = useState("hard-cut");
 
-  // Playback state
+  // 4. Master Playback Transport State
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [activeItemIndex, setActiveItemIndex] = useState(0);
 
-  // Asset Tray Toggle
-  const [isAssetTrayOpen, setIsAssetTrayOpen] = useState(true);
-
-  // Modals
-  const [selectedItemForEdit, setSelectedItemForEdit] = useState(null);
-  const [selectedItemIndex, setSelectedItemIndex] = useState(null);
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-
-  // Audio state
+  // 5. Audio Engine State
   const [audioBuffer, setAudioBuffer] = useState(null);
   const [audioName, setAudioName] = useState(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(15.0);
-  const audioPlayerRef = useRef(null);
+  const [beatFilter, setBeatFilter] = useState("all");
+  const [activeBeatCount, setActiveBeatCount] = useState(0);
 
+  const audioPlayerRef = useRef(null);
   if (!audioPlayerRef.current) {
     audioPlayerRef.current = new AudioPlayer();
   }
 
-  // Master clock: Synchronize audio player time updates with canvas and timeline
+  // 6. Modals & First-Time Interactive Tour
+  const [isTourOpen, setIsTourOpen] = useState(() => {
+    return !localStorage.getItem("flashcut_tour_completed_v2");
+  });
+  const [isProjectManagerOpen, setIsProjectManagerOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [selectedItemForEdit, setSelectedItemForEdit] = useState(null);
+  const [selectedItemIndex, setSelectedItemIndex] = useState(null);
+
+  // Hidden File Inputs
+  const imageFileInputRef = useRef(null);
+  const audioFileInputRef = useRef(null);
+
+  // Preload Image Cache for smooth 60fps canvas playback
+  const preloadImage = (id, url) => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve({ id, img });
+      img.onerror = () => resolve({ id, img: null });
+      img.src = url;
+    });
+  };
+
+  useEffect(() => {
+    if (!items.length) {
+      setImageElements(new Map());
+      return;
+    }
+    let isCancelled = false;
+    Promise.all(items.map((it) => preloadImage(it.id, it.url))).then((results) => {
+      if (isCancelled) return;
+      const nextMap = new Map();
+      results.forEach(({ id, img }) => {
+        if (img) nextMap.set(id, img);
+      });
+      setImageElements(nextMap);
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, [items]);
+
+  // Persist Current Items in localStorage
+  useEffect(() => {
+    localStorage.setItem("flashcut_current_items_v2", JSON.stringify(items));
+  }, [items]);
+
+  // Synchronize Audio Player Clock with Canvas & Timeline
   useEffect(() => {
     const player = audioPlayerRef.current;
     if (!player) return;
@@ -82,12 +134,25 @@ export default function App() {
     };
   }, []);
 
-  // Unified Play / Pause
+  // Recalculate Beats whenever audioBuffer changes
+  useEffect(() => {
+    if (!audioBuffer) {
+      setActiveBeatCount(0);
+      return;
+    }
+    const detected = detectBeats(audioBuffer, {
+      startTime: trimStart,
+      endTime: trimEnd || audioBuffer.duration,
+      sensitivity: beatFilter,
+    });
+    setActiveBeatCount(detected.length);
+  }, [audioBuffer, trimStart, trimEnd, beatFilter]);
+
+  // Master Play / Pause
   const handleTogglePlay = (shouldPlay) => {
     setIsPlaying(shouldPlay);
     const player = audioPlayerRef.current;
     if (!player) return;
-
     if (shouldPlay) {
       player.play(currentTime);
     } else {
@@ -95,543 +160,306 @@ export default function App() {
     }
   };
 
-  const handleSeek = (newTime) => {
-    setCurrentTime(newTime);
+  const handleRewind = () => {
+    setCurrentTime(0);
     const player = audioPlayerRef.current;
-    if (player) {
-      player.seek(newTime);
-    }
+    if (player) player.seek(0);
   };
 
-  // Hidden File Inputs
-  const imageFileInputRef = useRef(null);
-  const audioFileInputRef = useRef(null);
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
-
-  // Preload Image Cache
-  const preloadImage = (id, url) => {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => resolve({ id, img });
-      img.onerror = () => {
-        console.warn("Failed to load image:", url);
-        resolve({ id, img: null });
-      };
-      img.src = url;
-    });
-  };
-
+  // Keyboard Shortcuts: Space to Play/Pause, J to Rewind
   useEffect(() => {
-    let isCancelled = false;
-
-    const loadMissing = async () => {
-      const newMap = new Map(imageElements);
-      const toLoad = items.filter((item) => !newMap.has(item.id));
-
-      if (toLoad.length === 0) return;
-
-      const promises = toLoad.map((item) => preloadImage(item.id, item.url));
-      const loaded = await Promise.all(promises);
-
-      if (!isCancelled) {
-        loaded.forEach(({ id, img }) => {
-          if (img) newMap.set(id, img);
-        });
-        setImageElements(new Map(newMap));
+    const handleKeyDown = (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        handleTogglePlay(!isPlaying);
+      } else if (e.code === "KeyJ") {
+        e.preventDefault();
+        handleRewind();
       }
     };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isPlaying, currentTime]);
 
-    loadMissing();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [items]);
-
-  // Load Initial Curated Art
-  useEffect(() => {
-    handleLoadSamples();
-  }, []);
-
-  const handleLoadSamples = () => {
-    setItems(SAMPLE_IMAGES);
-    setCurrentTime(0);
-    setIsPlaying(false);
+  // Apply Framing to All Clips Batch Action
+  const handleApplyFramingToAll = () => {
+    const updated = items.map((it) => ({
+      ...it,
+      framing: fitMode,
+    }));
+    setItems(updated);
   };
 
-  const handleClearAll = () => {
-    setItems([]);
-    setCurrentTime(0);
-    setIsPlaying(false);
-    setImageElements(new Map());
-  };
-
-  // Image File Handling
-  const handleFiles = (files) => {
-    if (!files || files.length === 0) return;
-
-    const newItems = Array.from(files).map((file, idx) => {
-      const url = URL.createObjectURL(file);
-      return {
-        id: `upload-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 7)}`,
-        url,
-        name: file.name,
-        duration: null,
-        isHero: false,
-        file,
-      };
+  // Auto-Snap Cuts to Beats Action
+  const handleAutoSnapBeats = () => {
+    if (!audioBuffer || !items.length) return;
+    const detected = detectBeats(audioBuffer, {
+      startTime: trimStart,
+      endTime: trimEnd || audioBuffer.duration,
+      sensitivity: beatFilter,
     });
+    const targetDuration = Math.max(0.1, (trimEnd || audioBuffer.duration) - trimStart);
+    const snapped = snapImagesToBeats(
+      items,
+      detected.map((d) => d.time),
+      targetDuration,
+      { heroMultiplier: 3.0 }
+    );
+    setItems(snapped);
+    handleRewind();
+  };
 
+  // Load Curated Aesthetic Presets
+  const handleLoadPresets = () => {
+    setItems(SAMPLE_IMAGES);
+    setActiveItemIndex(0);
+    handleRewind();
+  };
+
+  // Image Upload Handler
+  const handleImageFiles = (files) => {
+    if (!files || !files.length) return;
+    const newItems = Array.from(files).map((file, idx) => ({
+      id: `custom-${Date.now()}-${idx}`,
+      url: URL.createObjectURL(file),
+      name: file.name.replace(/\.[^/.]+$/, ""),
+      duration: null,
+      framing: fitMode,
+      zoom: 1.0,
+      panY: 0,
+      panX: 0,
+    }));
     setItems((prev) => [...prev, ...newItems]);
   };
 
-  const onImageFileInputChange = (e) => {
-    handleFiles(e.target.files);
-    e.target.value = "";
-  };
-
-  // Audio File Handling
-  const processAudioFile = async (file) => {
+  // Audio Upload Handler
+  const handleAudioFile = async (file) => {
     if (!file) return;
     try {
-      const result = await decodeAudioData(file);
-      if (result.isHtmlAudio) {
-        setAudioBuffer(result);
-        setAudioName(file.name);
-        setTrimStart(0);
-        const dur = result.duration && !isNaN(result.duration) ? result.duration : 15;
-        const initialTrimEnd = Math.min(dur, 15.0);
-        setTrimEnd(initialTrimEnd);
-        audioPlayerRef.current.setHtmlAudio(result.element, dur, 0, initialTrimEnd);
-      } else {
-        setAudioBuffer(result);
-        setAudioName(file.name);
-        setTrimStart(0);
-        const initialTrimEnd = Math.min(result.duration, 15.0);
-        setTrimEnd(initialTrimEnd);
-        audioPlayerRef.current.setBuffer(result, 0, initialTrimEnd);
-      }
+      const buffer = await decodeAudioData(file);
+      setAudioBuffer(buffer);
+      setAudioName(file.name.replace(/\.[^/.]+$/, ""));
+      setTrimStart(0);
+      const endSec = Math.min(buffer.duration, 30.0);
+      setTrimEnd(endSec);
+      audioPlayerRef.current.loadBuffer(buffer, 0, endSec);
     } catch (err) {
-      console.error("Audio error:", err);
+      console.error("Failed to decode audio:", err);
     }
   };
 
-  const onAudioFileInputChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) processAudioFile(file);
-    e.target.value = "";
-  };
-
-  const handleLoadDownloadedTrack = async () => {
-    try {
-      const response = await fetch("/audio/instagram-reel-audio-192kbps.mp3");
-      const blob = await response.blob();
-      const file = new File([blob], "instagram-reel-audio-192kbps.mp3", { type: "audio/mpeg" });
-      await processAudioFile(file);
-    } catch (err) {
-      console.error("Failed to load sample track:", err);
-    }
-  };
-
-  // Drag & Drop onto entire window
-  const handleDragOverWindow = (e) => {
-    e.preventDefault();
-    setIsDraggingOver(true);
-  };
-
-  const handleDragLeaveWindow = (e) => {
-    if (e.currentTarget.contains(e.relatedTarget)) return;
-    setIsDraggingOver(false);
-  };
-
-  const handleDropWindow = (e) => {
-    e.preventDefault();
-    setIsDraggingOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const files = Array.from(e.dataTransfer.files);
-      const audio = files.find((f) => f.type.startsWith("audio") || f.type.startsWith("video") || f.name.endsWith(".mp3"));
-      const images = files.filter((f) => f.type.startsWith("image"));
-
-      if (audio) processAudioFile(audio);
-      if (images.length > 0) handleFiles(images);
-    }
-  };
-
-  // Bulk Sequence Operations
-  const handleShuffleAll = () => {
-    const shuffled = [...items].sort(() => Math.random() - 0.5);
-    setItems(shuffled);
-  };
-
-  const handleReverseAll = () => {
-    setItems([...items].reverse());
-  };
-
-  const handleDuplicateAll = () => {
-    const duplicated = items.map((it) => ({
-      ...it,
-      id: `${it.id}-dup-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-    }));
-    setItems([...items, ...duplicated]);
-  };
-
-  const handleSelectItem = (item, index) => {
-    setSelectedItemForEdit(item);
-    setSelectedItemIndex(index);
-  };
-
-  const handleUpdateItemDuration = (id, newDuration) => {
-    setItems((prev) =>
-      prev.map((it) => (it.id === id ? { ...it, duration: newDuration } : it))
-    );
-    if (selectedItemForEdit && selectedItemForEdit.id === id) {
-      setSelectedItemForEdit((prev) => ({ ...prev, duration: newDuration }));
-    }
-  };
-
-  const handleUpdateFraming = (id, framingConfig) => {
-    setItems((prev) =>
-      prev.map((it) => (it.id === id ? { ...it, ...framingConfig } : it))
-    );
-    if (selectedItemForEdit && selectedItemForEdit.id === id) {
-      setSelectedItemForEdit((prev) => ({ ...prev, ...framingConfig }));
-    }
-  };
-
-  const handleApplyFramingToAll = (framingConfig) => {
-    if (framingConfig.fitMode) {
-      setFitMode(framingConfig.fitMode);
-    }
-    setItems((prev) =>
-      prev.map((it) => ({
-        ...it,
-        ...framingConfig,
-      }))
-    );
-  };
-
-
-  const handleMoveItem = (fromIdx, toIdx) => {
-    if (toIdx < 0 || toIdx >= items.length) return;
-    const updated = [...items];
-    const [moved] = updated.splice(fromIdx, 1);
-    updated.splice(toIdx, 0, moved);
-    setItems(updated);
-    setSelectedItemIndex(toIdx);
-  };
-
-  const handleDuplicateItem = (item) => {
-    const newItem = {
-      ...item,
-      id: `${item.id}-copy-${Date.now()}`,
+  // Project Manager Handlers
+  const handleCreateProject = (title) => {
+    const newProj = {
+      id: `proj-${Date.now()}`,
+      title,
+      itemCount: 0,
+      duration: 15,
+      updatedAt: "Just now",
     };
-    const index = items.findIndex((it) => it.id === item.id);
-    const updated = [...items];
-    updated.splice(index + 1, 0, newItem);
-    setItems(updated);
+    const updated = [newProj, ...projects];
+    setProjects(updated);
+    localStorage.setItem("flashcut_saved_projects_v2", JSON.stringify(updated));
+    setCurrentProjectId(newProj.id);
+    setProjectTitle(title);
+    setItems([]);
   };
 
-  const handleDeleteItem = (id) => {
-    setItems((prev) => prev.filter((it) => it.id !== id));
+  const handleDuplicateProject = (projId) => {
+    const target = projects.find((p) => p.id === projId);
+    if (!target) return;
+    const dup = {
+      ...target,
+      id: `proj-${Date.now()}`,
+      title: `${target.title} (Copy)`,
+      updatedAt: "Just now",
+    };
+    const updated = [dup, ...projects];
+    setProjects(updated);
+    localStorage.setItem("flashcut_saved_projects_v2", JSON.stringify(updated));
   };
 
-  const timelineData = calculateTimeline(items, globalDuration);
-  const totalDuration = timelineData.totalDuration;
+  const handleDeleteProject = (projId) => {
+    const updated = projects.filter((p) => p.id !== projId);
+    setProjects(updated);
+    localStorage.setItem("flashcut_saved_projects_v2", JSON.stringify(updated));
+    if (currentProjectId === projId && updated.length > 0) {
+      setCurrentProjectId(updated[0].id);
+      setProjectTitle(updated[0].title);
+    }
+  };
+
+  const handleCloseTour = () => {
+    setIsTourOpen(false);
+    localStorage.setItem("flashcut_tour_completed_v2", "true");
+  };
+
+  const currentAspectRatio = ASPECT_RATIOS[aspectRatioKey] || ASPECT_RATIOS["9:16"];
+  const activeItem = items[activeItemIndex] || null;
 
   return (
-    <div
-      onDragOver={handleDragOverWindow}
-      onDragLeave={handleDragLeaveWindow}
-      onDrop={handleDropWindow}
-      className={`min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col font-sans transition-colors ${
-        theme === "dark" ? "dark" : ""
-      }`}
-    >
-      {/* Hidden File Inputs */}
+    <div className="flex flex-col h-screen w-screen bg-[#121214] text-white select-none overflow-hidden font-sans">
+      
+      {/* 1. FIGMA-STYLE STUDIO APPLICATION BAR */}
+      <StudioHeader
+        projectTitle={projectTitle}
+        onRenameTitle={setProjectTitle}
+        onOpenProjectManager={() => setIsProjectManagerOpen(true)}
+        onOpenTour={() => setIsTourOpen(true)}
+        onOpenExport={() => setIsExportModalOpen(true)}
+        isPlaying={isPlaying}
+        onTogglePlay={handleTogglePlay}
+        onRewind={handleRewind}
+        currentTime={currentTime}
+        totalDuration={
+          audioBuffer ? (trimEnd || audioBuffer.duration) - trimStart : items.length * globalDuration
+        }
+        aspectRatioKey={aspectRatioKey}
+        onChangeAspectRatio={setAspectRatioKey}
+        activeBeatCount={activeBeatCount}
+      />
+
+      {/* 2. MAIN WORKSPACE (Left Asset Library + Center Monitor + Right Inspector) */}
+      <div className="flex-1 flex overflow-hidden relative">
+        
+        {/* LEFT SIDEBAR: Assets & Clips */}
+        <StudioSidebar
+          items={items}
+          setItems={setItems}
+          onOpenUpload={() => imageFileInputRef.current?.click()}
+          onOpenAudioUpload={() => audioFileInputRef.current?.click()}
+          onLoadPresets={handleLoadPresets}
+          onEditItem={(item, idx) => {
+            setSelectedItemForEdit(item);
+            setSelectedItemIndex(idx);
+          }}
+          audioName={audioName}
+          audioBuffer={audioBuffer}
+          onOpenProjectManager={() => setIsProjectManagerOpen(true)}
+          activeItemIndex={activeItemIndex}
+          onSelectItem={setActiveItemIndex}
+        />
+
+        {/* CENTER STAGE: 9:16 Cinema Monitor Viewport */}
+        <StudioViewport
+          items={items}
+          globalDuration={globalDuration}
+          aspectRatio={currentAspectRatio}
+          fitMode={fitMode}
+          transitionEffect={transitionEffect}
+          imageElements={imageElements}
+          currentTime={currentTime}
+          setCurrentTime={setCurrentTime}
+          isPlaying={isPlaying}
+          setIsPlaying={setIsPlaying}
+          activeItemIndex={activeItemIndex}
+          setActiveItemIndex={setActiveItemIndex}
+          hasAudio={Boolean(audioBuffer)}
+          onSeek={(t) => {
+            setCurrentTime(t);
+            if (audioPlayerRef.current) audioPlayerRef.current.seek(t);
+          }}
+        />
+
+        {/* RIGHT INSPECTOR: Contextual Properties */}
+        <StudioInspector
+          fitMode={fitMode}
+          onChangeFitMode={setFitMode}
+          globalDuration={globalDuration}
+          onChangeGlobalDuration={setGlobalDuration}
+          onApplyFramingToAll={handleApplyFramingToAll}
+          activeItem={activeItem}
+          onUpdateActiveItem={(changes) => {
+            if (activeItemIndex === null) return;
+            const updated = [...items];
+            updated[activeItemIndex] = { ...updated[activeItemIndex], ...changes };
+            setItems(updated);
+          }}
+          onAutoSnapBeats={handleAutoSnapBeats}
+          beatFilter={beatFilter}
+          onChangeBeatFilter={setBeatFilter}
+          audioBuffer={audioBuffer}
+          activeBeatCount={activeBeatCount}
+        />
+
+      </div>
+
+      {/* 3. MULTI-TRACK PROFESSIONAL TIMELINE */}
+      <StudioTimeline
+        audioPlayer={audioPlayerRef.current}
+        audioBuffer={audioBuffer}
+        setAudioBuffer={setAudioBuffer}
+        audioName={audioName}
+        trimStart={trimStart}
+        setTrimStart={setTrimStart}
+        trimEnd={trimEnd}
+        setTrimEnd={setTrimEnd}
+        items={items}
+        setItems={setItems}
+        currentTime={currentTime}
+        setCurrentTime={setCurrentTime}
+        isPlaying={isPlaying}
+        setIsPlaying={setIsPlaying}
+        globalDuration={globalDuration}
+        onOpenAudioUpload={() => audioFileInputRef.current?.click()}
+      />
+
+      {/* HIDDEN FILE INPUTS */}
       <input
         ref={imageFileInputRef}
         type="file"
         multiple
         accept="image/*"
-        onChange={onImageFileInputChange}
         className="hidden"
+        onChange={(e) => handleImageFiles(e.target.files)}
       />
       <input
         ref={audioFileInputRef}
         type="file"
-        accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.mp4"
-        onChange={onAudioFileInputChange}
+        accept="audio/*"
         className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.[0]) handleAudioFile(e.target.files[0]);
+        }}
       />
 
-      {/* Drag & Drop Visual Overlay */}
-      {isDraggingOver && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md border-4 border-dashed border-[var(--accent-coral)] flex flex-col items-center justify-center pointer-events-none animate-fadeIn">
-          <UploadCloud className="w-16 h-16 text-[var(--accent-coral)] mb-4 animate-bounce" />
-          <h2 className="text-2xl font-normal text-white font-display mb-1">
-            Drop Photos or Music
-          </h2>
-          <p className="text-white/80 text-xs">Instantly import media into your montage timeline</p>
-        </div>
-      )}
-
-      {/* Header */}
-      <Header
-        itemsCount={items.length}
-        totalDuration={totalDuration}
-        onLoadSamples={handleLoadSamples}
-        onClearAll={handleClearAll}
-        onOpenExport={() => setIsExportModalOpen(true)}
-        onTriggerUpload={() => imageFileInputRef.current?.click()}
-        theme={theme}
-        setTheme={setTheme}
+      {/* 4. MODALS */}
+      <OnboardingTourModal
+        isOpen={isTourOpen}
+        onClose={handleCloseTour}
       />
 
-      {/* QUICK WORKSTATION TOOLBAR */}
-      <div className="bg-[var(--bg-card)] border-b border-[var(--border-subtle)] px-4 sm:px-8 py-2.5 shadow-sm">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
-          {/* Format & Style Pill Selectors */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Aspect Ratio */}
-            <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)]">
-              {["9:16", "1:1", "16:9"].map((ratio) => (
-                <button
-                  key={ratio}
-                  onClick={() => setAspectRatioKey(ratio)}
-                  className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                    aspectRatioKey === ratio
-                      ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] shadow-sm font-semibold"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {ratio}
-                </button>
-              ))}
-            </div>
+      <ProjectManagerModal
+        isOpen={isProjectManagerOpen}
+        onClose={() => setIsProjectManagerOpen(false)}
+        projects={projects}
+        currentProjectId={currentProjectId}
+        onSelectProject={(id) => {
+          const proj = projects.find((p) => p.id === id);
+          if (proj) {
+            setCurrentProjectId(proj.id);
+            setProjectTitle(proj.title);
+          }
+        }}
+        onCreateProject={handleCreateProject}
+        onDeleteProject={handleDeleteProject}
+        onDuplicateProject={handleDuplicateProject}
+      />
 
-            {/* Cut Transition */}
-            <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)]">
-              {[
-                { id: "hard-cut", label: "Hard Cut" },
-                { id: "white-flash", label: "White Flash" },
-                { id: "zoom-pulse", label: "Zoom Pulse" },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setTransitionEffect(t.id)}
-                  className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                    transitionEffect === t.id
-                      ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] shadow-sm font-semibold"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Wide Image Framing Selector */}
-            <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)] text-xs">
-              {[
-                { id: "ambient-blur", label: "🌌 Ambient Blur" },
-                { id: "triple-stack", label: "🎞️ 3-Stack" },
-                { id: "cover", label: "🔍 Zoom Fill" },
-                { id: "contain", label: "⬛ Matte" },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => setFitMode(m.id)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                    fitMode === m.id
-                      ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] shadow-sm font-semibold"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                  title={m.label}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Quick Import Actions */}
-          <div className="flex items-center gap-2">
-            {!audioBuffer && (
-              <button
-                onClick={handleLoadDownloadedTrack}
-                className="pill-btn-biscuit text-xs"
-              >
-                <Music className="w-3.5 h-3.5 mr-1 text-[var(--accent-coral)]" />
-                <span>Load Downloaded Song</span>
-              </button>
-            )}
-
-            <button
-              onClick={() => imageFileInputRef.current?.click()}
-              className="pill-btn-secondary text-xs"
-            >
-              <span>+ Add Photos</span>
-            </button>
-
-            <button
-              onClick={() => setIsExportModalOpen(true)}
-              disabled={items.length === 0}
-              className="pill-btn-primary text-xs flex items-center gap-1 disabled:opacity-30 disabled:cursor-not-allowed"
-            >
-              <span>Export Video</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* SIDE-BY-SIDE WORKSPACE (LEFT: PREVIEW | RIGHT: TIMELINE & MEDIA) */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN: CINEMA VIDEO MONITOR & FORMAT CONTROLS */}
-        <div className="lg:col-span-5 flex flex-col items-center gap-4 sticky top-20">
-          <CanvasPreview
-            items={items}
-            globalDuration={globalDuration}
-            aspectRatio={ASPECT_RATIOS[aspectRatioKey]}
-            fitMode={fitMode}
-            transitionEffect={transitionEffect}
-            imageElements={imageElements}
-            currentTime={currentTime}
-            setCurrentTime={setCurrentTime}
-            isPlaying={isPlaying}
-            setIsPlaying={handleTogglePlay}
-            activeItemIndex={activeItemIndex}
-            setActiveItemIndex={setActiveItemIndex}
-            hasAudio={Boolean(audioBuffer)}
-            onSeek={handleSeek}
-          />
-
-          {/* Compact Format & Transition Pill Bar */}
-          <div className="w-full max-w-[380px] bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-2xl p-3 space-y-2.5 shadow-sm">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[var(--text-secondary)] font-medium">Aspect Ratio:</span>
-              <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)]">
-                {["9:16", "1:1", "16:9"].map((ratio) => (
-                  <button
-                    key={ratio}
-                    onClick={() => setAspectRatioKey(ratio)}
-                    className={`px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                      aspectRatioKey === ratio
-                        ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] font-semibold"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {ratio}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[var(--text-secondary)] font-medium">Transition:</span>
-              <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)]">
-                {[
-                  { id: "hard-cut", label: "Hard Cut" },
-                  { id: "white-flash", label: "Flash" },
-                  { id: "zoom-pulse", label: "Pulse" },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setTransitionEffect(t.id)}
-                    className={`px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                      transitionEffect === t.id
-                        ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] font-semibold"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1 pt-1 border-t border-[var(--border-subtle)] text-xs">
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>Wide Image Framing:</span>
-              </div>
-              <div className="grid grid-cols-2 gap-1 bg-[var(--bg-biscuit)] p-1 rounded-xl border border-[var(--border-subtle)]">
-                {[
-                  { id: "ambient-blur", label: "🌌 Ambient" },
-                  { id: "triple-stack", label: "🎞️ 3-Stack" },
-                  { id: "cover", label: "🔍 Zoom" },
-                  { id: "contain", label: "⬛ Matte" },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => setFitMode(m.id)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
-                      fitMode === m.id
-                        ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] font-semibold"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: RHYTHM TIMELINE & MEDIA ASSET LIBRARY */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* 1. UNIFIED TIMELINE (Waveform + Image Clips) */}
-          <UnifiedTimeline
-            audioPlayer={audioPlayerRef.current}
-            audioBuffer={audioBuffer}
-            setAudioBuffer={setAudioBuffer}
-            audioName={audioName}
-            trimStart={trimStart}
-            setTrimStart={setTrimStart}
-            trimEnd={trimEnd}
-            setTrimEnd={setTrimEnd}
-            items={items}
-            setItems={setItems}
-            currentTime={currentTime}
-            setCurrentTime={setCurrentTime}
-            isPlaying={isPlaying}
-            setIsPlaying={handleTogglePlay}
-            globalDuration={globalDuration}
-            onOpenAudioUpload={() => audioFileInputRef.current?.click()}
-          />
-
-          {/* 2. MEDIA ASSET MANAGER (Search, Filters, Grid, Drag & Drop) */}
-          <FileManager
-            items={items}
-            setItems={setItems}
-            globalDuration={globalDuration}
-            activeItemIndex={activeItemIndex}
-            onSelectItem={handleSelectItem}
-            onTriggerUpload={() => imageFileInputRef.current?.click()}
-            onDuplicateAll={handleDuplicateAll}
-            onReverseAll={handleReverseAll}
-            onShuffleAll={handleShuffleAll}
-            onClearAll={handleClearAll}
-          />
-        </div>
-      </main>
-
-
-      {/* Modals */}
       {selectedItemForEdit && (
         <ItemEditorModal
           item={selectedItemForEdit}
           index={selectedItemIndex}
-          totalItems={items.length}
-          globalDuration={globalDuration}
+          isOpen={Boolean(selectedItemForEdit)}
           onClose={() => setSelectedItemForEdit(null)}
-          onUpdateDuration={handleUpdateItemDuration}
-          onUpdateFraming={handleUpdateFraming}
-          onApplyFramingToAll={handleApplyFramingToAll}
-          onMove={handleMoveItem}
-          onDuplicate={handleDuplicateItem}
-          onDelete={handleDeleteItem}
+          onSave={(updatedItem) => {
+            const updated = [...items];
+            updated[selectedItemIndex] = updatedItem;
+            setItems(updated);
+            setSelectedItemForEdit(null);
+          }}
+          globalDuration={globalDuration}
         />
       )}
 
@@ -641,15 +469,16 @@ export default function App() {
           onClose={() => setIsExportModalOpen(false)}
           items={items}
           globalDuration={globalDuration}
-          aspectRatioKey={aspectRatioKey}
+          aspectRatio={currentAspectRatio}
           fitMode={fitMode}
           transitionEffect={transitionEffect}
-          imageElements={imageElements}
           audioBuffer={audioBuffer}
           trimStart={trimStart}
-          audioName={audioName}
+          trimEnd={trimEnd}
+          audioPlayer={audioPlayerRef.current}
         />
       )}
+
     </div>
   );
 }
