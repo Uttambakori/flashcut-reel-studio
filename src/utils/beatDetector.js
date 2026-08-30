@@ -3,7 +3,7 @@
  * Industry-standard musical transient detection for Web Audio API.
  */
 
-export function extractWaveformData(audioBuffer, numPoints = 480, startTime = 0, endTime = null) {
+export function extractWaveformData(audioBuffer, numPoints = 400, startTime = 0, endTime = null) {
   if (!audioBuffer) return new Float32Array(numPoints).fill(0);
 
   if (typeof audioBuffer.getChannelData !== "function") {
@@ -44,9 +44,6 @@ export function extractWaveformData(audioBuffer, numPoints = 480, startTime = 0,
   return peaks;
 }
 
-/**
- * High-speed 2nd-order IIR Biquad filter for frequency isolation.
- */
 class BiquadFilter {
   constructor(type, freq, sampleRate, Q = 1.0) {
     this.x1 = 0;
@@ -105,12 +102,12 @@ export function detectBeats(audioBuffer, options = {}) {
   const {
     startTime = 0,
     endTime = null,
-    sensitivity = "balanced", // 'tight' | 'balanced' | 'all'
-    minInterval = 0.12, // minimum spacing between cuts (seconds)
+    sensitivity = "balanced",
+    minInterval = 0.12,
   } = options;
 
   if (!audioBuffer || typeof audioBuffer.getChannelData !== "function") {
-    // Generate rhythmic 128 BPM grid if no audio buffer is available
+    // Rhythmic 128 BPM grid fallback if no audio is decoded
     const duration = endTime ? endTime - startTime : 15;
     const bpm = 128;
     const beatInterval = 60 / bpm; // ~0.468s
@@ -156,17 +153,14 @@ export function detectBeats(audioBuffer, options = {}) {
     energies[f] = Math.sqrt(kickEnergy * 1.5 + snareEnergy * 0.8);
   }
 
-  // Spectral flux (first difference)
+  // First-difference spectral flux
   const flux = new Float32Array(numFrames);
   for (let f = 1; f < numFrames; f++) {
     const diff = energies[f] - energies[f - 1];
     flux[f] = diff > 0 ? diff : 0;
   }
 
-  // Sensitivity multiplier
-  const multiplier = sensitivity === "tight" ? 1.6 : sensitivity === "all" ? 0.9 : 1.2;
-
-  // Adaptive threshold
+  const multiplier = sensitivity === "tight" ? 1.5 : sensitivity === "all" ? 0.85 : 1.15;
   const windowRadius = 15;
   const detected = [];
   let lastDetectedTime = -Infinity;
@@ -199,18 +193,23 @@ export function detectBeats(audioBuffer, options = {}) {
 /**
  * Snaps images to musical beats in true kinetic montage rhythm.
  * Cuts sequentially on real consecutive beat transients!
+ *
+ * @param {Array} items - List of media clips
+ * @param {Array} markers - Detected beat timestamps
+ * @param {number} searchDuration - Audio duration (trim window or full song)
+ * @param {Object} options - Options { defaultSpeed, snapMode }
  */
-export function snapImagesToBeats(items, markers, reelDuration, options = {}) {
+export function snapImagesToBeats(items, markers, searchDuration = 15, options = {}) {
   if (!items || items.length === 0) return [];
-  const { defaultSpeed = 0.20 } = options;
+  const { defaultSpeed = 0.20, snapMode = "kinetic" } = options;
 
-  // Clean and filter markers
+  // Filter markers inside the search window
   const validMarkers = (markers || [])
     .map((m) => (typeof m === "number" ? m : m.time))
-    .filter((t) => t > 0.08 && t < reelDuration)
+    .filter((t) => t > 0.06 && t <= searchDuration)
     .sort((a, b) => a - b);
 
-  // If no markers detected, use default rhythm speed
+  // If no markers found, assign default speed
   if (validMarkers.length === 0) {
     return items.map((item) => ({
       ...item,
@@ -218,7 +217,7 @@ export function snapImagesToBeats(items, markers, reelDuration, options = {}) {
     }));
   }
 
-  // Filter markers to ensure minimum interval (at least 0.14s between cuts for kinetic punch)
+  // Filter markers with minimum kinetic interval (0.14s to 0.50s)
   const filteredMarkers = [];
   let lastT = 0;
   for (const m of validMarkers) {
@@ -228,30 +227,28 @@ export function snapImagesToBeats(items, markers, reelDuration, options = {}) {
     }
   }
 
-  // Select consecutive beat points starting from the beginning
+  // In kinetic montage mode, cut sequentially on each consecutive musical beat onset!
   const boundaries = [0];
-  let currentMarkerIdx = 0;
+  let markerIdx = 0;
 
   for (let i = 0; i < items.length; i++) {
-    if (currentMarkerIdx < filteredMarkers.length) {
-      const nextBeat = filteredMarkers[currentMarkerIdx];
-      boundaries.push(nextBeat);
-      currentMarkerIdx++;
+    if (markerIdx < filteredMarkers.length) {
+      boundaries.push(filteredMarkers[markerIdx]);
+      markerIdx++;
     } else {
-      // If we run out of markers, extend by default interval
       const last = boundaries[boundaries.length - 1];
       boundaries.push(Number((last + defaultSpeed).toFixed(4)));
     }
   }
 
-  // Convert boundaries into clip durations
+  // Convert cut boundaries into individual item durations
   return items.map((item, idx) => {
     const start = boundaries[idx];
     const end = boundaries[idx + 1];
-    const dur = Number(Math.max(0.10, end - start).toFixed(2));
+    const duration = Number(Math.max(0.10, end - start).toFixed(2));
     return {
       ...item,
-      duration: dur,
+      duration,
     };
   });
 }

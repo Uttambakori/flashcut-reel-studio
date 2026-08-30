@@ -1,5 +1,5 @@
 import React from "react";
-import { Play, Pause, Sun, Moon, Music, Sparkles, Upload, Download, RotateCcw } from "lucide-react";
+import { Play, Pause, Sun, Moon, Music, Sparkles, Upload, Download, RotateCcw, HelpCircle } from "lucide-react";
 
 export default function CleanHeader({
   theme,
@@ -13,6 +13,7 @@ export default function CleanHeader({
   onOpenImageUpload,
   onLoadPresets,
   onOpenExport,
+  onOpenTour,
   audioName,
   itemsCount,
 }) {
@@ -117,11 +118,21 @@ export default function CleanHeader({
         {/* Presets Pill */}
         <button
           onClick={onLoadPresets}
-          className="hidden sm:inline-flex pill-btn-biscuit !py-1.5 !px-3.5 text-xs items-center gap-1.5"
-          title="Load 9 aesthetic artwork presets"
+          className="hidden sm:inline-flex pill-btn-biscuit !py-1.5 !px-3 text-xs items-center gap-1.5"
+          title="Reset to 1-10 template frames"
         >
           <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-          <span>Presets</span>
+          <span>Reset 1-10</span>
+        </button>
+
+        {/* Quick Tour Pill */}
+        <button
+          onClick={onOpenTour}
+          className="hidden md:inline-flex pill-btn-secondary !py-1.5 !px-3 text-xs items-center gap-1"
+          title="Open interactive walkthrough"
+        >
+          <HelpCircle className="w-3.5 h-3.5 text-[var(--accent-coral)]" />
+          <span>Tour</span>
         </button>
 
         {/* Primary Export Video Pill */}

@@ -4,6 +4,7 @@ import CleanHeader from "./components/CleanHeader";
 import CleanViewport from "./components/CleanViewport";
 import CleanControls from "./components/CleanControls";
 import CleanTimeline from "./components/CleanTimeline";
+import CleanTourModal from "./components/CleanTourModal";
 import ExportModal from "./components/ExportModal";
 import { SAMPLE_IMAGES } from "./utils/sampleImages";
 import { ASPECT_RATIOS } from "./utils/canvasRenderer";
@@ -27,9 +28,9 @@ export default function App() {
   }, [theme]);
 
   // 2. Initial Media Items: 10 Numbered Aesthetic Template Frames (01 to 10)
-  // Self-contained data URIs — 100% loaded instantly in the viewport, zero network failures!
+  // Self-contained data URIs — 100% loaded instantly in the viewport, zero network latency!
   const [items, setItems] = useState(() => {
-    const saved = localStorage.getItem("flashcut_items_numbered_v4");
+    const saved = localStorage.getItem("flashcut_items_numbered_v5");
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -66,7 +67,10 @@ export default function App() {
     audioPlayerRef.current = new AudioPlayer();
   }
 
-  // 6. Export Modal
+  // 6. Interactive Tour Modal & Export Modal
+  const [isTourOpen, setIsTourOpen] = useState(() => {
+    return !localStorage.getItem("flashcut_tour_completed_v5");
+  });
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
   // Hidden File Inputs
@@ -104,7 +108,7 @@ export default function App() {
 
   // Persist items in localStorage
   useEffect(() => {
-    localStorage.setItem("flashcut_items_numbered_v4", JSON.stringify(items));
+    localStorage.setItem("flashcut_items_numbered_v5", JSON.stringify(items));
   }, [items]);
 
   // Synchronize Audio Player Clock with Canvas & Scrubber
@@ -126,7 +130,6 @@ export default function App() {
       setDetectedBeats([]);
       return;
     }
-    const duration = (trimEnd || audioBuffer.duration) - trimStart;
     const detected = detectBeats(audioBuffer, {
       startTime: trimStart,
       endTime: trimEnd || audioBuffer.duration,
@@ -143,7 +146,7 @@ export default function App() {
 
   // Master Play / Pause
   const handleTogglePlay = (shouldPlay) => {
-    // Ensure Web Audio Context is unlocked on user interaction
+    // Unlock Web Audio context on user interaction
     const ctx = getAudioContext();
     if (ctx && ctx.state === "suspended") {
       ctx.resume().catch(() => {});
@@ -179,30 +182,37 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isPlaying, currentTime]);
 
-  // Auto-Snap Cuts to Beats Action
+  // Instant Framing Mode Selection: Automatically applies to ALL clips immediately!
+  const handleSelectFramingMode = (newMode) => {
+    setFitMode(newMode);
+    setItems((prev) =>
+      prev.map((it) => ({
+        ...it,
+        framing: newMode,
+      }))
+    );
+  };
+
+  // Auto-Snap Cuts to Beats: Uses full audio window to find true musical transients
   const handleAutoSnapBeats = () => {
     if (!items.length) return;
-    const targetDur = totalDuration > 0 ? totalDuration : 15;
+    const audioSearchDuration = audioBuffer
+      ? (trimEnd || audioBuffer.duration) - trimStart
+      : totalDuration > 0
+      ? totalDuration
+      : 15;
+
     const snapped = snapImagesToBeats(
       items,
       detectedBeats.map((d) => d.time),
-      targetDur,
+      audioSearchDuration,
       { defaultSpeed: globalDuration }
     );
     setItems(snapped);
     handleRewind();
   };
 
-  // Apply Framing Mode to All Clips
-  const handleApplyFramingToAll = () => {
-    const updated = items.map((it) => ({
-      ...it,
-      framing: fitMode,
-    }));
-    setItems(updated);
-  };
-
-  // Reset to the 10 Numbered Template Frames
+  // Reset to 1 to 10 Numbered Template Frames
   const handleLoadPresets = () => {
     setItems(SAMPLE_IMAGES);
     setActiveItemIndex(0);
@@ -223,7 +233,6 @@ export default function App() {
       panX: 0,
     }));
 
-    // If still on default templates, replace them cleanly!
     const isStillOnDefault = items.every((it) => it.id.startsWith("default-frame-"));
     if (isStillOnDefault) {
       setItems(newItems);
@@ -251,15 +260,38 @@ export default function App() {
       // Load buffer into player with trim window
       audioPlayerRef.current.loadBuffer(buffer, 0, endSec);
 
-      setAudioStatusMsg("Audio ready! Beats mapped to timeline.");
+      // Automatically auto-snap clips to the new song's beats!
+      const detected = detectBeats(buffer, {
+        startTime: 0,
+        endTime: endSec,
+        sensitivity: "balanced",
+      });
+      setDetectedBeats(detected);
+
+      if (items.length > 0 && detected.length > 0) {
+        const snapped = snapImagesToBeats(
+          items,
+          detected.map((d) => d.time),
+          endSec,
+          { defaultSpeed: globalDuration }
+        );
+        setItems(snapped);
+      }
+
+      setAudioStatusMsg(`Loaded "${cleanName}" (${detected.length} beats mapped)`);
       setTimeout(() => {
         setIsAudioLoading(false);
-      }, 800);
+      }, 900);
     } catch (err) {
       console.error("Failed to decode audio:", err);
       alert(err.message || "Could not read audio file. Please try a standard MP3 or WAV.");
       setIsAudioLoading(false);
     }
+  };
+
+  const handleCloseTour = () => {
+    setIsTourOpen(false);
+    localStorage.setItem("flashcut_tour_completed_v5", "true");
   };
 
   const currentAspectRatio = ASPECT_RATIOS[aspectRatioKey] || ASPECT_RATIOS["9:16"];
@@ -281,6 +313,7 @@ export default function App() {
         onOpenImageUpload={() => imageFileInputRef.current?.click()}
         onLoadPresets={handleLoadPresets}
         onOpenExport={() => setIsExportModalOpen(true)}
+        onOpenTour={() => setIsTourOpen(true)}
         audioName={audioName}
         itemsCount={items.length}
       />
@@ -323,7 +356,7 @@ export default function App() {
         <div className="lg:col-span-5 w-full max-w-md mx-auto">
           <CleanControls
             fitMode={fitMode}
-            onChangeFitMode={setFitMode}
+            onChangeFitMode={handleSelectFramingMode}
             globalDuration={globalDuration}
             onChangeGlobalDuration={(val) => {
               setGlobalDuration(val);
@@ -331,7 +364,6 @@ export default function App() {
                 prev.map((it) => (it.isHero ? it : { ...it, duration: val }))
               );
             }}
-            onApplyFramingToAll={handleApplyFramingToAll}
             activeItem={activeItem}
             onUpdateActiveItem={(changes) => {
               if (activeItemIndex === null) return;
@@ -388,7 +420,13 @@ export default function App() {
         }}
       />
 
-      {/* 4. EXPORT MODAL (With correctly matched props and imageElements passed) */}
+      {/* 4. ONBOARDING TOUR MODAL */}
+      <CleanTourModal
+        isOpen={isTourOpen}
+        onClose={handleCloseTour}
+      />
+
+      {/* 5. EXPORT MODAL */}
       {isExportModalOpen && (
         <ExportModal
           isOpen={isExportModalOpen}

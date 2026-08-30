@@ -16,7 +16,6 @@ export default function CleanControls({
   onChangeFitMode,
   globalDuration,
   onChangeGlobalDuration,
-  onApplyFramingToAll,
   activeItem,
   onUpdateActiveItem,
   onAutoSnapBeats,
@@ -40,10 +39,10 @@ export default function CleanControls({
   ];
 
   return (
-    <div className="bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-3xl p-5 sm:p-6 shadow-sm space-y-6 select-none font-sans transition-colors">
+    <div className="bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-3xl p-5 sm:p-6 shadow-sm space-y-5 select-none font-sans transition-colors">
       
-      {/* 1. FRAMING MODE (Segmented Controls matching Image Reference) */}
-      <div className="space-y-2.5">
+      {/* 1. FRAMING MODE (Segmented Controls - Clicking Immediately Applies to All) */}
+      <div className="space-y-2">
         <div className="flex items-center justify-between">
           <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
             Framing Mode
@@ -53,7 +52,7 @@ export default function CleanControls({
           </span>
         </div>
 
-        {/* Segmented Pill Grid */}
+        {/* Segmented Pill Grid — Instant application on click */}
         <div className="grid grid-cols-2 gap-1.5 p-1 bg-[var(--bg-biscuit)] rounded-2xl border border-[var(--border-subtle)]">
           {framingModes.map((mode) => {
             const isSelected = fitMode === mode.id;
@@ -63,7 +62,7 @@ export default function CleanControls({
                 onClick={() => onChangeFitMode(mode.id)}
                 className={`py-2 px-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer text-center truncate ${
                   isSelected
-                    ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                    ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs font-bold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -72,17 +71,10 @@ export default function CleanControls({
             );
           })}
         </div>
-
-        <button
-          onClick={onApplyFramingToAll}
-          className="w-full py-1.5 rounded-full text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-biscuit)] transition-colors cursor-pointer border border-dashed border-[var(--border-subtle)]"
-        >
-          Apply "{fitMode}" to all {itemsCount} clips
-        </button>
       </div>
 
-      {/* 2. RHYTHM & SPEED (Tags & Badges matching Image Reference) */}
-      <div className="space-y-3 border-t border-[var(--border-subtle)] pt-5">
+      {/* 2. RHYTHM & SPEED */}
+      <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
         <div className="flex items-center justify-between">
           <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
             Cut Speed
@@ -125,7 +117,7 @@ export default function CleanControls({
       </div>
 
       {/* 3. BEAT SNAP ENGINE */}
-      <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-5">
+      <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
         <div className="flex items-center justify-between">
           <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
             Beat Synchronizer
@@ -150,11 +142,11 @@ export default function CleanControls({
         </p>
       </div>
 
-      {/* 4. ACTIVE CLIP TRANSFORM (Pan & Zoom) */}
+      {/* 4. ACTIVE CLIP TRANSFORM */}
       {activeItem && (
-        <div className="space-y-3 border-t border-[var(--border-subtle)] pt-5">
+        <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
           <label className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] block">
-            Clip Reframing
+            Clip Reframing ({activeItem.name || "Selected"})
           </label>
 
           {/* Pan Y */}
@@ -198,7 +190,7 @@ export default function CleanControls({
       )}
 
       {/* Quick Upload Buttons */}
-      <div className="pt-2 flex gap-2">
+      <div className="pt-1 flex gap-2">
         <button
           onClick={onOpenImageUpload}
           className="flex-1 pill-btn-secondary !py-2 text-xs flex items-center justify-center gap-1.5"
