@@ -123,10 +123,21 @@ export function renderFrame(ctx, options) {
     return;
   }
 
-  // Calculate zoom factor for zoom-pulse effect
+  // Calculate zoom factor for punchy zoom-pulse effect on clip entrance
   let scaleMultiplier = 1;
+  let panXOffset = 0;
   if (transitionEffect === "zoom-pulse") {
-    scaleMultiplier = 1 + (0.05 * Math.sin(progress * Math.PI * 0.5));
+    const punchDuration = Math.min(0.14, slideDuration * 0.5);
+    if (elapsedInSlide < punchDuration) {
+      const punchFactor = 1 - (elapsedInSlide / punchDuration);
+      scaleMultiplier = 1 + (0.18 * punchFactor);
+    }
+  } else if (transitionEffect === "whip") {
+    const whipDuration = Math.min(0.10, slideDuration * 0.5);
+    if (elapsedInSlide < whipDuration) {
+      const whipFactor = 1 - (elapsedInSlide / whipDuration);
+      panXOffset = -whipFactor * 30; // 30% whip offset
+    }
   }
 
   // Determine effective framing mode (per-item override or global)
@@ -140,7 +151,7 @@ export function renderFrame(ctx, options) {
   drawFramedImage(ctx, currentImage, targetWidth, targetHeight, {
     mode: effectiveMode,
     scale: scaleMultiplier * itemZoom,
-    panX: itemPanX,
+    panX: itemPanX + panXOffset,
     panY: itemPanY,
     rotation: itemRotation,
   });

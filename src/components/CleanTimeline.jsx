@@ -1,6 +1,16 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { Plus, Star, X, Zap, Music, Volume2, VolumeX, SlidersHorizontal } from "lucide-react";
-import { extractWaveformData } from "../utils/beatDetector";
+import {
+  Plus,
+  Star,
+  X,
+  Zap,
+  Music,
+  Magnet,
+  ZoomIn,
+  ZoomOut,
+  SlidersHorizontal,
+} from "lucide-react";
+import { extractWaveformData, findNearestBeat } from "../utils/beatDetector";
 
 export default function CleanTimeline({
   items,
@@ -19,13 +29,17 @@ export default function CleanTimeline({
   trimEnd,
   setTrimEnd,
   detectedBeats = [],
+  isMagneticSnap,
+  setIsMagneticSnap,
 }) {
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [waveformData, setWaveformData] = useState(null);
   const [draggingTrim, setDraggingTrim] = useState(null); // 'start' | 'end' | null
+  const [timelineZoom, setTimelineZoom] = useState(1); // 1x, 2x, 4x
 
   const waveformCanvasRef = useRef(null);
+  const scrollContainerRef = useRef(null);
   const timelineTrackRef = useRef(null);
 
   const audioDuration = audioBuffer
@@ -40,9 +54,10 @@ export default function CleanTimeline({
       setWaveformData(null);
       return;
     }
-    const peaks = extractWaveformData(audioBuffer, 400);
+    const numPoints = Math.round(400 * timelineZoom);
+    const peaks = extractWaveformData(audioBuffer, numPoints);
     setWaveformData(peaks);
-  }, [audioBuffer]);
+  }, [audioBuffer, timelineZoom]);
 
   // Draw Audio Waveform, Beat Markers, and Trim Mask on Canvas
   useEffect(() => {
@@ -58,7 +73,7 @@ export default function CleanTimeline({
     const centerY = height / 2;
 
     if (!waveformData) {
-      // Empty track placeholder
+      // Empty track placeholder with faint time grid
       ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
       ctx.fillRect(0, 0, width, height);
       return;
@@ -68,7 +83,7 @@ export default function CleanTimeline({
     const endX = (currentTrimEnd / audioDuration) * width;
 
     // Draw Dimmed Outside Trim Regions
-    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
     ctx.fillRect(0, 0, startX, height);
     ctx.fillRect(endX, 0, width - endX, height);
 
@@ -80,12 +95,12 @@ export default function CleanTimeline({
       const isInsideTrim = progressSec >= trimStart && progressSec <= currentTrimEnd;
       const isPastPlayhead = isInsideTrim && progressSec <= trimStart + currentTime;
 
-      const barHeight = Math.max(2, peak * (height - 8));
+      const barHeight = Math.max(2, peak * (height - 10));
 
       if (isPastPlayhead) {
         ctx.fillStyle = "#ff6e40"; // Coral accent for played
       } else if (isInsideTrim) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
       } else {
         ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
       }
@@ -93,22 +108,28 @@ export default function CleanTimeline({
       ctx.fillRect(x, centerY - barHeight / 2, Math.max(1, barWidth - 1), barHeight);
     });
 
-    // Draw Beat Markers (Diamond pins)
+    // Draw Beat Markers (Diamond pins & Vertical Beat Ticks)
     detectedBeats.forEach((beat) => {
       const t = typeof beat === "number" ? beat : beat.time;
       if (t >= 0 && t <= audioDuration) {
         const markerX = (t / audioDuration) * width;
+        
+        // Vertical faint guide line
+        ctx.fillStyle = "rgba(255, 110, 64, 0.25)";
+        ctx.fillRect(markerX - 0.5, 0, 1, height);
+
+        // Top diamond pin
         ctx.fillStyle = "#ff6e40";
         ctx.beginPath();
         ctx.moveTo(markerX, 0);
-        ctx.lineTo(markerX + 3, 5);
+        ctx.lineTo(markerX + 3.5, 5);
         ctx.lineTo(markerX, 10);
-        ctx.lineTo(markerX - 3, 5);
+        ctx.lineTo(markerX - 3.5, 5);
         ctx.closePath();
         ctx.fill();
       }
     });
-  }, [waveformData, detectedBeats, trimStart, currentTrimEnd, audioDuration, currentTime]);
+  }, [waveformData, detectedBeats, trimStart, currentTrimEnd, audioDuration, currentTime, timelineZoom]);
 
   // Trim Drag Handlers
   const handleMouseMove = useCallback(
@@ -117,7 +138,12 @@ export default function CleanTimeline({
       const rect = timelineTrackRef.current.getBoundingClientRect();
       const clickX = e.clientX - rect.left;
       const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-      const targetSec = ratio * audioDuration;
+      let targetSec = ratio * audioDuration;
+
+      // If magnetic snap is enabled, snap handle to nearest beat!
+      if (isMagneticSnap && detectedBeats.length > 0) {
+        targetSec = findNearestBeat(targetSec, detectedBeats, 0.25);
+      }
 
       if (draggingTrim === "start") {
         const newStart = Math.max(0, Math.min(targetSec, currentTrimEnd - 0.5));
@@ -129,7 +155,7 @@ export default function CleanTimeline({
         if (audioPlayer) audioPlayer.setTrim(trimStart, newEnd);
       }
     },
-    [draggingTrim, audioDuration, trimStart, currentTrimEnd, setTrimStart, setTrimEnd, audioPlayer]
+    [draggingTrim, audioDuration, trimStart, currentTrimEnd, setTrimStart, setTrimEnd, audioPlayer, isMagneticSnap, detectedBeats]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -154,7 +180,13 @@ export default function CleanTimeline({
     if (!rect || audioDuration <= 0) return;
     const clickX = e.clientX - rect.left;
     const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-    const targetSec = ratio * audioDuration;
+    let targetSec = ratio * audioDuration;
+
+    // Magnetic click snap
+    if (isMagneticSnap && detectedBeats.length > 0) {
+      targetSec = findNearestBeat(targetSec, detectedBeats, 0.25);
+    }
+
     const offsetInTrim = Math.max(0, Math.min(currentTrimEnd - trimStart, targetSec - trimStart));
     setCurrentTime(offsetInTrim);
     if (audioPlayer) audioPlayer.seek(offsetInTrim);
@@ -208,7 +240,7 @@ export default function CleanTimeline({
   const trimEndPercent = (currentTrimEnd / audioDuration) * 100;
 
   return (
-    <div className="w-full max-w-[1240px] mx-auto px-4 sm:px-6 pt-1 pb-4 select-none font-sans space-y-3">
+    <div className="w-full max-w-[1240px] mx-auto px-4 sm:px-6 pt-1 pb-4 select-none font-sans space-y-2.5">
       
       {/* 1. PHOTO FILMSTRIP ROW */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
@@ -297,69 +329,111 @@ export default function CleanTimeline({
         </button>
       </div>
 
-      {/* 2. AUDIO WAVEFORM TRACK WITH TRIM HANDLES & BEATS */}
-      <div className="space-y-1 bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2 rounded-2xl">
+      {/* 2. AUDIO WAVEFORM TRACK WITH ZOOM, MAGNETIC BEAT SNAP & TRIMS */}
+      <div className="space-y-1 bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2.5 rounded-2xl">
         <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] px-1">
-          <div className="flex items-center gap-1.5">
+          {/* Left: Beat count & Magnetic Snap Toggle */}
+          <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-coral)]" />
-            <span className="font-bold text-[var(--text-primary)]">Audio Timeline & Trims</span>
+            <span className="font-bold text-[var(--text-primary)]">Audio Timeline</span>
             {detectedBeats.length > 0 && (
               <span className="text-[var(--accent-coral)] font-semibold">
                 • {detectedBeats.length} Beats
               </span>
             )}
+
+            {/* Magnetic Snap Pill Button */}
+            <button
+              onClick={() => setIsMagneticSnap(!isMagneticSnap)}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-all cursor-pointer ${
+                isMagneticSnap
+                  ? "bg-[var(--accent-coral)] text-white shadow-xs"
+                  : "bg-[var(--bg-biscuit)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+              title="Toggle magnetic snapping to nearest beat on drag/seek"
+            >
+              <Magnet className="w-3 h-3" />
+              <span>{isMagneticSnap ? "Magnet ON" : "Magnet OFF"}</span>
+            </button>
           </div>
-          <span>
-            Trim Window: {trimStart.toFixed(1)}s – {currentTrimEnd.toFixed(1)}s ({trimWindow.toFixed(1)}s)
-          </span>
+
+          {/* Right: Audio Waveform Zoom & Trim Info */}
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 bg-[var(--bg-biscuit)] px-1.5 py-0.5 rounded-full border border-[var(--border-subtle)]">
+              <span className="text-[10px] text-[var(--text-secondary)]">Zoom:</span>
+              {[1, 2, 4].map((z) => (
+                <button
+                  key={z}
+                  onClick={() => setTimelineZoom(z)}
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
+                    timelineZoom === z
+                      ? "bg-[var(--bg-card)] text-[var(--accent-coral)] shadow-xs"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {z}x
+                </button>
+              ))}
+            </div>
+
+            <span className="hidden sm:inline">
+              Trim: {trimStart.toFixed(1)}s – {currentTrimEnd.toFixed(1)}s ({trimWindow.toFixed(1)}s)
+            </span>
+          </div>
         </div>
 
-        {/* Interactive Waveform Track */}
+        {/* Scrollable Timeline Container (When Zoomed) */}
         <div
-          ref={timelineTrackRef}
-          onClick={handleTrackClick}
-          className="relative h-12 bg-[var(--bg-biscuit)] rounded-xl cursor-pointer overflow-hidden border border-[var(--border-subtle)]"
+          ref={scrollContainerRef}
+          className="w-full overflow-x-auto scrollbar-thin rounded-xl"
         >
-          {/* Canvas Waveform */}
-          <canvas
-            ref={waveformCanvasRef}
-            width={800}
-            height={48}
-            className="w-full h-full object-fill pointer-events-none"
-          />
-
-          {/* Left Trim Handle [ */}
           <div
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              setDraggingTrim("start");
-            }}
-            className="absolute top-0 bottom-0 w-3 bg-[var(--accent-coral)] hover:bg-[#ff855f] cursor-ew-resize flex items-center justify-center z-20 shadow-md group transition-transform active:scale-105"
-            style={{ left: `${trimStartPercent}%` }}
-            title="Drag to adjust Trim Start"
+            ref={timelineTrackRef}
+            onClick={handleTrackClick}
+            className="relative h-12 bg-[var(--bg-biscuit)] rounded-xl cursor-pointer overflow-hidden border border-[var(--border-subtle)]"
+            style={{ width: `${100 * timelineZoom}%`, minWidth: "100%" }}
           >
-            <div className="w-[1px] h-4 bg-white/80" />
-          </div>
+            {/* Canvas Waveform */}
+            <canvas
+              ref={waveformCanvasRef}
+              width={Math.round(800 * timelineZoom)}
+              height={48}
+              className="w-full h-full object-fill pointer-events-none"
+            />
 
-          {/* Right Trim Handle ] */}
-          <div
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              setDraggingTrim("end");
-            }}
-            className="absolute top-0 bottom-0 w-3 bg-[var(--accent-coral)] hover:bg-[#ff855f] cursor-ew-resize flex items-center justify-center z-20 shadow-md group transition-transform active:scale-105 -translate-x-full"
-            style={{ left: `${trimEndPercent}%` }}
-            title="Drag to adjust Trim End"
-          >
-            <div className="w-[1px] h-4 bg-white/80" />
-          </div>
+            {/* Left Trim Handle [ */}
+            <div
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                setDraggingTrim("start");
+              }}
+              className="absolute top-0 bottom-0 w-3.5 bg-[var(--accent-coral)] hover:bg-[#ff855f] cursor-ew-resize flex items-center justify-center z-20 shadow-md group transition-transform active:scale-105"
+              style={{ left: `${trimStartPercent}%` }}
+              title="Drag to adjust Trim Start (Magnetically snaps to beats)"
+            >
+              <div className="w-[1px] h-4 bg-white/80" />
+            </div>
 
-          {/* Scrubber Playhead Needle */}
-          <div
-            className="absolute top-0 bottom-0 w-[2px] bg-white shadow-md pointer-events-none z-30 transition-transform duration-75"
-            style={{ left: `${playheadPercent}%` }}
-          >
-            <div className="w-2.5 h-2.5 bg-[var(--accent-coral)] rounded-full -translate-x-[4px] -translate-y-1 shadow-xs border border-white" />
+            {/* Right Trim Handle ] */}
+            <div
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                setDraggingTrim("end");
+              }}
+              className="absolute top-0 bottom-0 w-3.5 bg-[var(--accent-coral)] hover:bg-[#ff855f] cursor-ew-resize flex items-center justify-center z-20 shadow-md group transition-transform active:scale-105 -translate-x-full"
+              style={{ left: `${trimEndPercent}%` }}
+              title="Drag to adjust Trim End (Magnetically snaps to beats)"
+            >
+              <div className="w-[1px] h-4 bg-white/80" />
+            </div>
+
+            {/* Scrubber Playhead Needle */}
+            <div
+              className="absolute top-0 bottom-0 w-[2px] bg-white shadow-md pointer-events-none z-30 transition-transform duration-75"
+              style={{ left: `${playheadPercent}%` }}
+            >
+              <div className="w-2.5 h-2.5 bg-[var(--accent-coral)] rounded-full -translate-x-[4px] -translate-y-1 shadow-xs border border-white" />
+            </div>
           </div>
         </div>
       </div>

@@ -191,43 +191,77 @@ export function detectBeats(audioBuffer, options = {}) {
 }
 
 /**
+ * Finds the closest musical beat timestamp to a target time.
+ * Powers the Magnetic Beat Snapping feature.
+ */
+export function findNearestBeat(targetTime, markers, tolerance = 0.5) {
+  if (!markers || markers.length === 0) return targetTime;
+  const times = markers.map((m) => (typeof m === "number" ? m : m.time));
+  let closest = times[0];
+  let minDiff = Math.abs(targetTime - closest);
+
+  for (let i = 1; i < times.length; i++) {
+    const diff = Math.abs(targetTime - times[i]);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closest = times[i];
+    }
+  }
+
+  return minDiff <= tolerance ? closest : targetTime;
+}
+
+/**
  * Snaps images to musical beats in true kinetic montage rhythm.
- * Cuts sequentially on real consecutive beat transients!
+ * Supports multiple rhythm patterns: 'fast' (1/8 notes), 'groove' (1/4 notes), 'kicks' (heavy bass drops).
  *
  * @param {Array} items - List of media clips
  * @param {Array} markers - Detected beat timestamps
  * @param {number} searchDuration - Audio duration (trim window or full song)
- * @param {Object} options - Options { defaultSpeed, snapMode }
+ * @param {Object} options - Options { defaultSpeed, rhythmPattern }
  */
 export function snapImagesToBeats(items, markers, searchDuration = 15, options = {}) {
   if (!items || items.length === 0) return [];
-  const { defaultSpeed = 0.20, snapMode = "kinetic" } = options;
+  const { defaultSpeed = 0.20, rhythmPattern = "fast" } = options;
 
   // Filter markers inside the search window
-  const validMarkers = (markers || [])
+  let rawMarkers = (markers || [])
+    .filter((m) => {
+      const t = typeof m === "number" ? m : m.time;
+      return t > 0.06 && t <= searchDuration;
+    });
+
+  // Filter by pattern energy if 'kicks'
+  if (rhythmPattern === "kicks" && rawMarkers.length > 0 && typeof rawMarkers[0] === "object") {
+    const energies = rawMarkers.map((m) => m.energy || 0).sort((a, b) => a - b);
+    const medianEnergy = energies[Math.floor(energies.length * 0.5)] || 0;
+    rawMarkers = rawMarkers.filter((m) => (m.energy || 0) >= medianEnergy);
+  }
+
+  const times = rawMarkers
     .map((m) => (typeof m === "number" ? m : m.time))
-    .filter((t) => t > 0.06 && t <= searchDuration)
     .sort((a, b) => a - b);
 
-  // If no markers found, assign default speed
-  if (validMarkers.length === 0) {
+  if (times.length === 0) {
     return items.map((item) => ({
       ...item,
       duration: defaultSpeed,
     }));
   }
 
-  // Filter markers with minimum kinetic interval (0.14s to 0.50s)
+  // Min interval based on pattern
+  const minInterval = rhythmPattern === "groove" ? 0.35 : rhythmPattern === "kicks" ? 0.40 : 0.14;
+
   const filteredMarkers = [];
   let lastT = 0;
-  for (const m of validMarkers) {
-    if (m - lastT >= 0.14) {
-      filteredMarkers.push(m);
-      lastT = m;
+  for (const t of times) {
+    if (t - lastT >= minInterval) {
+      filteredMarkers.push(t);
+      lastT = t;
     }
   }
 
-  // In kinetic montage mode, cut sequentially on each consecutive musical beat onset!
+  // Snap cuts sequentially
   const boundaries = [0];
   let markerIdx = 0;
 
@@ -237,7 +271,7 @@ export function snapImagesToBeats(items, markers, searchDuration = 15, options =
       markerIdx++;
     } else {
       const last = boundaries[boundaries.length - 1];
-      boundaries.push(Number((last + defaultSpeed).toFixed(4)));
+      boundaries.push(Number((last + (rhythmPattern === "groove" ? 0.45 : defaultSpeed)).toFixed(4)));
     }
   }
 

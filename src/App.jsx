@@ -9,7 +9,7 @@ import ExportModal from "./components/ExportModal";
 import { SAMPLE_IMAGES } from "./utils/sampleImages";
 import { ASPECT_RATIOS } from "./utils/canvasRenderer";
 import { AudioPlayer, decodeAudioData, getAudioContext } from "./utils/audioEngine";
-import { detectBeats, snapImagesToBeats } from "./utils/beatDetector";
+import { detectBeats, snapImagesToBeats, findNearestBeat } from "./utils/beatDetector";
 
 export default function App() {
   // 1. Theme: 'light' (default) or 'dark'
@@ -28,9 +28,8 @@ export default function App() {
   }, [theme]);
 
   // 2. Initial Media Items: 10 Numbered Aesthetic Template Frames (01 to 10)
-  // Self-contained data URIs — 100% loaded instantly in the viewport, zero network latency!
   const [items, setItems] = useState(() => {
-    const saved = localStorage.getItem("flashcut_items_numbered_v5");
+    const saved = localStorage.getItem("flashcut_items_numbered_v6");
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -43,11 +42,13 @@ export default function App() {
   const [activeItemIndex, setActiveItemIndex] = useState(0);
   const [imageElements, setImageElements] = useState(new Map());
 
-  // 3. Framing & Rhythm Settings
+  // 3. Framing & Transitions & Rhythm Settings
   const [aspectRatioKey, setAspectRatioKey] = useState("9:16");
   const [fitMode, setFitMode] = useState("ambient-blur");
-  const [globalDuration, setGlobalDuration] = useState(0.20);
   const [transitionEffect, setTransitionEffect] = useState("hard-cut");
+  const [globalDuration, setGlobalDuration] = useState(0.20);
+  const [beatSyncMode, setBeatSyncMode] = useState("fast"); // 'fast' (1/8), 'groove' (1/4), 'kicks'
+  const [isMagneticSnap, setIsMagneticSnap] = useState(true);
 
   // 4. Playback State
   const [currentTime, setCurrentTime] = useState(0);
@@ -69,7 +70,7 @@ export default function App() {
 
   // 6. Interactive Tour Modal & Export Modal
   const [isTourOpen, setIsTourOpen] = useState(() => {
-    return !localStorage.getItem("flashcut_tour_completed_v5");
+    return !localStorage.getItem("flashcut_tour_completed_v6");
   });
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
@@ -108,7 +109,7 @@ export default function App() {
 
   // Persist items in localStorage
   useEffect(() => {
-    localStorage.setItem("flashcut_items_numbered_v5", JSON.stringify(items));
+    localStorage.setItem("flashcut_items_numbered_v6", JSON.stringify(items));
   }, [items]);
 
   // Synchronize Audio Player Clock with Canvas & Scrubber
@@ -146,7 +147,6 @@ export default function App() {
 
   // Master Play / Pause
   const handleTogglePlay = (shouldPlay) => {
-    // Unlock Web Audio context on user interaction
     const ctx = getAudioContext();
     if (ctx && ctx.state === "suspended") {
       ctx.resume().catch(() => {});
@@ -182,7 +182,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isPlaying, currentTime]);
 
-  // Instant Framing Mode Selection: Automatically applies to ALL clips immediately!
+  // Instant Framing Mode Selection: Automatically applies to ALL clips immediately
   const handleSelectFramingMode = (newMode) => {
     setFitMode(newMode);
     setItems((prev) =>
@@ -193,7 +193,7 @@ export default function App() {
     );
   };
 
-  // Auto-Snap Cuts to Beats: Uses full audio window to find true musical transients
+  // Auto-Snap All Cuts to Beats using selected Rhythm Pattern
   const handleAutoSnapBeats = () => {
     if (!items.length) return;
     const audioSearchDuration = audioBuffer
@@ -204,12 +204,46 @@ export default function App() {
 
     const snapped = snapImagesToBeats(
       items,
-      detectedBeats.map((d) => d.time),
+      detectedBeats,
       audioSearchDuration,
-      { defaultSpeed: globalDuration }
+      { defaultSpeed: globalDuration, rhythmPattern: beatSyncMode }
     );
     setItems(snapped);
     handleRewind();
+  };
+
+  // Snap Selected Clip's Duration to Nearest Musical Beat
+  const handleSnapActiveItemToBeat = () => {
+    if (activeItemIndex === null || !items[activeItemIndex]) return;
+
+    // Calculate start time of this clip in sequence
+    let clipStart = 0;
+    for (let i = 0; i < activeItemIndex; i++) {
+      clipStart += items[i].duration || globalDuration;
+    }
+
+    const currentDur = items[activeItemIndex].duration || globalDuration;
+    const currentEnd = clipStart + currentDur;
+
+    // Find candidate beat points strictly after clipStart
+    const beatsAfter = detectedBeats
+      .map((b) => (typeof b === "number" ? b : b.time))
+      .filter((t) => t > clipStart + 0.08);
+
+    if (beatsAfter.length > 0) {
+      // Find nearest beat to current end
+      const nearest = findNearestBeat(currentEnd, beatsAfter, 1.5);
+      const newDur = Number(Math.max(0.10, nearest - clipStart).toFixed(2));
+      const updated = [...items];
+      updated[activeItemIndex] = { ...updated[activeItemIndex], duration: newDur };
+      setItems(updated);
+    } else {
+      // Grid 1/8 note snap
+      const newDur = 0.23;
+      const updated = [...items];
+      updated[activeItemIndex] = { ...updated[activeItemIndex], duration: newDur };
+      setItems(updated);
+    }
   };
 
   // Reset to 1 to 10 Numbered Template Frames
@@ -219,7 +253,7 @@ export default function App() {
     handleRewind();
   };
 
-  // Image Upload Handler: User photos append or replace the initial templates
+  // Image Upload Handler
   const handleImageFiles = (files) => {
     if (!files || !files.length) return;
     const newItems = Array.from(files).map((file, idx) => ({
@@ -260,7 +294,7 @@ export default function App() {
       // Load buffer into player with trim window
       audioPlayerRef.current.loadBuffer(buffer, 0, endSec);
 
-      // Automatically auto-snap clips to the new song's beats!
+      // Detect beats and auto-sync clips!
       const detected = detectBeats(buffer, {
         startTime: 0,
         endTime: endSec,
@@ -271,9 +305,9 @@ export default function App() {
       if (items.length > 0 && detected.length > 0) {
         const snapped = snapImagesToBeats(
           items,
-          detected.map((d) => d.time),
+          detected,
           endSec,
-          { defaultSpeed: globalDuration }
+          { defaultSpeed: globalDuration, rhythmPattern: beatSyncMode }
         );
         setItems(snapped);
       }
@@ -291,7 +325,7 @@ export default function App() {
 
   const handleCloseTour = () => {
     setIsTourOpen(false);
-    localStorage.setItem("flashcut_tour_completed_v5", "true");
+    localStorage.setItem("flashcut_tour_completed_v6", "true");
   };
 
   const currentAspectRatio = ASPECT_RATIOS[aspectRatioKey] || ASPECT_RATIOS["9:16"];
@@ -328,7 +362,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 2. MAIN STAGE (Cinema Monitor Viewport + Design System Controls Card) */}
+      {/* 2. MAIN STAGE */}
       <main className="flex-1 w-full max-w-[1240px] mx-auto px-4 sm:px-6 py-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         
         {/* Left Viewport Stage (Col 7) */}
@@ -355,6 +389,8 @@ export default function App() {
         {/* Right Controls Card (Col 5) */}
         <div className="lg:col-span-5 w-full max-w-md mx-auto">
           <CleanControls
+            transitionEffect={transitionEffect}
+            onChangeTransitionEffect={setTransitionEffect}
             fitMode={fitMode}
             onChangeFitMode={handleSelectFramingMode}
             globalDuration={globalDuration}
@@ -365,6 +401,7 @@ export default function App() {
               );
             }}
             activeItem={activeItem}
+            activeItemIndex={activeItemIndex}
             onUpdateActiveItem={(changes) => {
               if (activeItemIndex === null) return;
               const updated = [...items];
@@ -372,16 +409,21 @@ export default function App() {
               setItems(updated);
             }}
             onAutoSnapBeats={handleAutoSnapBeats}
+            onSnapActiveItemToBeat={handleSnapActiveItemToBeat}
+            beatSyncMode={beatSyncMode}
+            onChangeBeatSyncMode={setBeatSyncMode}
             audioBuffer={audioBuffer}
             onOpenAudioUpload={() => audioFileInputRef.current?.click()}
             onOpenImageUpload={() => imageFileInputRef.current?.click()}
             itemsCount={items.length}
+            isMagneticSnap={isMagneticSnap}
+            onToggleMagneticSnap={() => setIsMagneticSnap(!isMagneticSnap)}
           />
         </div>
 
       </main>
 
-      {/* 3. BOTTOM TIMELINE (Filmstrip + Audio Waveform with Trims & Beats) */}
+      {/* 3. BOTTOM TIMELINE (Filmstrip + Audio Waveform with Zoom, Magnetic Snapping & Trims) */}
       <CleanTimeline
         items={items}
         setItems={setItems}
@@ -399,6 +441,8 @@ export default function App() {
         trimEnd={trimEnd}
         setTrimEnd={setTrimEnd}
         detectedBeats={detectedBeats}
+        isMagneticSnap={isMagneticSnap}
+        setIsMagneticSnap={setIsMagneticSnap}
       />
 
       {/* HIDDEN FILE INPUTS */}
