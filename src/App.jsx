@@ -1,12 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
-import StudioHeader from "./components/StudioHeader";
-import StudioSidebar from "./components/StudioSidebar";
-import StudioViewport from "./components/StudioViewport";
-import StudioInspector from "./components/StudioInspector";
-import StudioTimeline from "./components/StudioTimeline";
-import OnboardingTourModal from "./components/OnboardingTourModal";
-import ProjectManagerModal from "./components/ProjectManagerModal";
-import ItemEditorModal from "./components/ItemEditorModal";
+import CleanHeader from "./components/CleanHeader";
+import CleanViewport from "./components/CleanViewport";
+import CleanControls from "./components/CleanControls";
+import CleanTimeline from "./components/CleanTimeline";
 import ExportModal from "./components/ExportModal";
 import { SAMPLE_IMAGES } from "./utils/sampleImages";
 import { ASPECT_RATIOS } from "./utils/canvasRenderer";
@@ -14,34 +10,27 @@ import { AudioPlayer, decodeAudioData } from "./utils/audioEngine";
 import { detectBeats, snapImagesToBeats } from "./utils/beatDetector";
 
 export default function App() {
-  // 1. Projects & Saved State (Figma-Style Project System)
-  const [projects, setProjects] = useState(() => {
-    const saved = localStorage.getItem("flashcut_saved_projects_v2");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {}
-    }
-    return [
-      {
-        id: "proj-default",
-        title: "Tokyo Editorial Reel #01",
-        itemCount: 9,
-        duration: 1.8,
-        updatedAt: "Just now",
-      },
-    ];
+  // 1. Theme state: 'light' or 'dark' (defaults to light as in the design system reference)
+  const [theme, setTheme] = useState(() => {
+    return localStorage.getItem("flashcut_theme") || "light";
   });
 
-  const [currentProjectId, setCurrentProjectId] = useState("proj-default");
-  const [projectTitle, setProjectTitle] = useState("Tokyo Editorial Reel #01");
+  useEffect(() => {
+    localStorage.setItem("flashcut_theme", theme);
+    const root = document.documentElement;
+    if (theme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+  }, [theme]);
 
-  // 2. Media Items State (Initializes with 9 Curated Editorial & 4:1 Midjourney Master Artworks)
+  // 2. Media Items (Defaults to 9 real aesthetic artwork & 4:1 Midjourney stills)
   const [items, setItems] = useState(() => {
-    const savedItems = localStorage.getItem("flashcut_current_items_v2");
-    if (savedItems) {
+    const saved = localStorage.getItem("flashcut_items_v3");
+    if (saved) {
       try {
-        const parsed = JSON.parse(savedItems);
+        const parsed = JSON.parse(saved);
         if (parsed && parsed.length > 0) return parsed;
       } catch (e) {}
     }
@@ -51,43 +40,36 @@ export default function App() {
   const [activeItemIndex, setActiveItemIndex] = useState(0);
   const [imageElements, setImageElements] = useState(new Map());
 
-  // 3. Framing & Aspect Ratio Settings
+  // 3. Framing & Rhythm Settings
   const [aspectRatioKey, setAspectRatioKey] = useState("9:16");
   const [fitMode, setFitMode] = useState("ambient-blur");
   const [globalDuration, setGlobalDuration] = useState(0.20);
   const [transitionEffect, setTransitionEffect] = useState("hard-cut");
 
-  // 4. Master Playback Transport State
+  // 4. Playback State
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
 
-  // 5. Audio Engine State
+  // 5. Audio State
   const [audioBuffer, setAudioBuffer] = useState(null);
   const [audioName, setAudioName] = useState(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(15.0);
-  const [beatFilter, setBeatFilter] = useState("all");
-  const [activeBeatCount, setActiveBeatCount] = useState(0);
+  const [detectedBeats, setDetectedBeats] = useState([]);
 
   const audioPlayerRef = useRef(null);
   if (!audioPlayerRef.current) {
     audioPlayerRef.current = new AudioPlayer();
   }
 
-  // 6. Modals & First-Time Interactive Tour
-  const [isTourOpen, setIsTourOpen] = useState(() => {
-    return !localStorage.getItem("flashcut_tour_completed_v2");
-  });
-  const [isProjectManagerOpen, setIsProjectManagerOpen] = useState(false);
+  // 6. Export Modal
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [selectedItemForEdit, setSelectedItemForEdit] = useState(null);
-  const [selectedItemIndex, setSelectedItemIndex] = useState(null);
 
   // Hidden File Inputs
   const imageFileInputRef = useRef(null);
   const audioFileInputRef = useRef(null);
 
-  // Preload Image Cache for smooth 60fps canvas playback
+  // Preload Image Cache for 60fps canvas performance
   const preloadImage = (id, url) => {
     return new Promise((resolve) => {
       const img = new Image();
@@ -106,23 +88,23 @@ export default function App() {
     let isCancelled = false;
     Promise.all(items.map((it) => preloadImage(it.id, it.url))).then((results) => {
       if (isCancelled) return;
-      const nextMap = new Map();
+      const map = new Map();
       results.forEach(({ id, img }) => {
-        if (img) nextMap.set(id, img);
+        if (img) map.set(id, img);
       });
-      setImageElements(nextMap);
+      setImageElements(map);
     });
     return () => {
       isCancelled = true;
     };
   }, [items]);
 
-  // Persist Current Items in localStorage
+  // Persist items in localStorage
   useEffect(() => {
-    localStorage.setItem("flashcut_current_items_v2", JSON.stringify(items));
+    localStorage.setItem("flashcut_items_v3", JSON.stringify(items));
   }, [items]);
 
-  // Synchronize Audio Player Clock with Canvas & Timeline
+  // Synchronize Audio Player Clock with Canvas & Scrubber
   useEffect(() => {
     const player = audioPlayerRef.current;
     if (!player) return;
@@ -137,16 +119,22 @@ export default function App() {
   // Recalculate Beats whenever audioBuffer changes
   useEffect(() => {
     if (!audioBuffer) {
-      setActiveBeatCount(0);
+      setDetectedBeats([]);
       return;
     }
     const detected = detectBeats(audioBuffer, {
       startTime: trimStart,
       endTime: trimEnd || audioBuffer.duration,
-      sensitivity: beatFilter,
+      sensitivity: "balanced",
     });
-    setActiveBeatCount(detected.length);
-  }, [audioBuffer, trimStart, trimEnd, beatFilter]);
+    setDetectedBeats(detected);
+  }, [audioBuffer, trimStart, trimEnd]);
+
+  // Total Reel Duration Calculation
+  const totalDuration = items.reduce(
+    (acc, it) => acc + (it.duration || globalDuration),
+    0
+  );
 
   // Master Play / Pause
   const handleTogglePlay = (shouldPlay) => {
@@ -166,23 +154,34 @@ export default function App() {
     if (player) player.seek(0);
   };
 
-  // Keyboard Shortcuts: Space to Play/Pause, J to Rewind
+  // Keyboard shortcut: Spacebar to toggle Play/Pause
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
       if (e.code === "Space") {
         e.preventDefault();
         handleTogglePlay(!isPlaying);
-      } else if (e.code === "KeyJ") {
-        e.preventDefault();
-        handleRewind();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isPlaying, currentTime]);
 
-  // Apply Framing to All Clips Batch Action
+  // Auto-Snap Cuts to Beats Action
+  const handleAutoSnapBeats = () => {
+    if (!items.length) return;
+    const targetDur = totalDuration > 0 ? totalDuration : 15;
+    const snapped = snapImagesToBeats(
+      items,
+      detectedBeats.map((d) => d.time),
+      targetDur,
+      { defaultSpeed: globalDuration }
+    );
+    setItems(snapped);
+    handleRewind();
+  };
+
+  // Apply Framing Mode to All Clips
   const handleApplyFramingToAll = () => {
     const updated = items.map((it) => ({
       ...it,
@@ -191,26 +190,7 @@ export default function App() {
     setItems(updated);
   };
 
-  // Auto-Snap Cuts to Beats Action
-  const handleAutoSnapBeats = () => {
-    if (!audioBuffer || !items.length) return;
-    const detected = detectBeats(audioBuffer, {
-      startTime: trimStart,
-      endTime: trimEnd || audioBuffer.duration,
-      sensitivity: beatFilter,
-    });
-    const targetDuration = Math.max(0.1, (trimEnd || audioBuffer.duration) - trimStart);
-    const snapped = snapImagesToBeats(
-      items,
-      detected.map((d) => d.time),
-      targetDuration,
-      { heroMultiplier: 3.0 }
-    );
-    setItems(snapped);
-    handleRewind();
-  };
-
-  // Load Curated Aesthetic Presets
+  // Reset to Curated Master Artworks Presets
   const handleLoadPresets = () => {
     setItems(SAMPLE_IMAGES);
     setActiveItemIndex(0);
@@ -224,7 +204,7 @@ export default function App() {
       id: `custom-${Date.now()}-${idx}`,
       url: URL.createObjectURL(file),
       name: file.name.replace(/\.[^/.]+$/, ""),
-      duration: null,
+      duration: globalDuration,
       framing: fitMode,
       zoom: 1.0,
       panY: 0,
@@ -249,160 +229,97 @@ export default function App() {
     }
   };
 
-  // Project Manager Handlers
-  const handleCreateProject = (title) => {
-    const newProj = {
-      id: `proj-${Date.now()}`,
-      title,
-      itemCount: 0,
-      duration: 15,
-      updatedAt: "Just now",
-    };
-    const updated = [newProj, ...projects];
-    setProjects(updated);
-    localStorage.setItem("flashcut_saved_projects_v2", JSON.stringify(updated));
-    setCurrentProjectId(newProj.id);
-    setProjectTitle(title);
-    setItems([]);
-  };
-
-  const handleDuplicateProject = (projId) => {
-    const target = projects.find((p) => p.id === projId);
-    if (!target) return;
-    const dup = {
-      ...target,
-      id: `proj-${Date.now()}`,
-      title: `${target.title} (Copy)`,
-      updatedAt: "Just now",
-    };
-    const updated = [dup, ...projects];
-    setProjects(updated);
-    localStorage.setItem("flashcut_saved_projects_v2", JSON.stringify(updated));
-  };
-
-  const handleDeleteProject = (projId) => {
-    const updated = projects.filter((p) => p.id !== projId);
-    setProjects(updated);
-    localStorage.setItem("flashcut_saved_projects_v2", JSON.stringify(updated));
-    if (currentProjectId === projId && updated.length > 0) {
-      setCurrentProjectId(updated[0].id);
-      setProjectTitle(updated[0].title);
-    }
-  };
-
-  const handleCloseTour = () => {
-    setIsTourOpen(false);
-    localStorage.setItem("flashcut_tour_completed_v2", "true");
-  };
-
   const currentAspectRatio = ASPECT_RATIOS[aspectRatioKey] || ASPECT_RATIOS["9:16"];
   const activeItem = items[activeItemIndex] || null;
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#121214] text-white select-none overflow-hidden font-sans">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans flex flex-col transition-colors">
       
-      {/* 1. FIGMA-STYLE STUDIO APPLICATION BAR */}
-      <StudioHeader
-        projectTitle={projectTitle}
-        onRenameTitle={setProjectTitle}
-        onOpenProjectManager={() => setIsProjectManagerOpen(true)}
-        onOpenTour={() => setIsTourOpen(true)}
-        onOpenExport={() => setIsExportModalOpen(true)}
+      {/* 1. TOP EDITORIAL HEADER */}
+      <CleanHeader
+        theme={theme}
+        setTheme={setTheme}
         isPlaying={isPlaying}
         onTogglePlay={handleTogglePlay}
         onRewind={handleRewind}
         currentTime={currentTime}
-        totalDuration={
-          audioBuffer ? (trimEnd || audioBuffer.duration) - trimStart : items.length * globalDuration
-        }
-        aspectRatioKey={aspectRatioKey}
-        onChangeAspectRatio={setAspectRatioKey}
-        activeBeatCount={activeBeatCount}
+        totalDuration={totalDuration}
+        onOpenAudioUpload={() => audioFileInputRef.current?.click()}
+        onOpenImageUpload={() => imageFileInputRef.current?.click()}
+        onLoadPresets={handleLoadPresets}
+        onOpenExport={() => setIsExportModalOpen(true)}
+        audioName={audioName}
+        itemsCount={items.length}
       />
 
-      {/* 2. MAIN WORKSPACE (Left Asset Library + Center Monitor + Right Inspector) */}
-      <div className="flex-1 flex overflow-hidden relative">
+      {/* 2. MAIN STAGE (Balanced Viewport + Clean Controls Card) */}
+      <main className="flex-1 w-full max-w-[1240px] mx-auto px-4 sm:px-6 py-2 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         
-        {/* LEFT SIDEBAR: Assets & Clips */}
-        <StudioSidebar
-          items={items}
-          setItems={setItems}
-          onOpenUpload={() => imageFileInputRef.current?.click()}
-          onOpenAudioUpload={() => audioFileInputRef.current?.click()}
-          onLoadPresets={handleLoadPresets}
-          onEditItem={(item, idx) => {
-            setSelectedItemForEdit(item);
-            setSelectedItemIndex(idx);
-          }}
-          audioName={audioName}
-          audioBuffer={audioBuffer}
-          onOpenProjectManager={() => setIsProjectManagerOpen(true)}
-          activeItemIndex={activeItemIndex}
-          onSelectItem={setActiveItemIndex}
-        />
+        {/* Left / Center Viewport Stage (Col 7) */}
+        <div className="lg:col-span-7 flex justify-center">
+          <CleanViewport
+            items={items}
+            globalDuration={globalDuration}
+            aspectRatio={currentAspectRatio}
+            aspectRatioKey={aspectRatioKey}
+            onChangeAspectRatio={setAspectRatioKey}
+            fitMode={fitMode}
+            transitionEffect={transitionEffect}
+            imageElements={imageElements}
+            currentTime={currentTime}
+            setCurrentTime={setCurrentTime}
+            isPlaying={isPlaying}
+            setIsPlaying={setIsPlaying}
+            activeItemIndex={activeItemIndex}
+            setActiveItemIndex={setActiveItemIndex}
+            hasAudio={Boolean(audioBuffer)}
+          />
+        </div>
 
-        {/* CENTER STAGE: 9:16 Cinema Monitor Viewport */}
-        <StudioViewport
-          items={items}
-          globalDuration={globalDuration}
-          aspectRatio={currentAspectRatio}
-          fitMode={fitMode}
-          transitionEffect={transitionEffect}
-          imageElements={imageElements}
-          currentTime={currentTime}
-          setCurrentTime={setCurrentTime}
-          isPlaying={isPlaying}
-          setIsPlaying={setIsPlaying}
-          activeItemIndex={activeItemIndex}
-          setActiveItemIndex={setActiveItemIndex}
-          hasAudio={Boolean(audioBuffer)}
-          onSeek={(t) => {
-            setCurrentTime(t);
-            if (audioPlayerRef.current) audioPlayerRef.current.seek(t);
-          }}
-        />
+        {/* Right Controls Card (Col 5) */}
+        <div className="lg:col-span-5 w-full max-w-md mx-auto">
+          <CleanControls
+            fitMode={fitMode}
+            onChangeFitMode={setFitMode}
+            globalDuration={globalDuration}
+            onChangeGlobalDuration={(val) => {
+              setGlobalDuration(val);
+              // Update all non-hero items to match selected rhythm
+              setItems((prev) =>
+                prev.map((it) => (it.isHero ? it : { ...it, duration: val }))
+              );
+            }}
+            onApplyFramingToAll={handleApplyFramingToAll}
+            activeItem={activeItem}
+            onUpdateActiveItem={(changes) => {
+              if (activeItemIndex === null) return;
+              const updated = [...items];
+              updated[activeItemIndex] = { ...updated[activeItemIndex], ...changes };
+              setItems(updated);
+            }}
+            onAutoSnapBeats={handleAutoSnapBeats}
+            audioBuffer={audioBuffer}
+            onOpenAudioUpload={() => audioFileInputRef.current?.click()}
+            onOpenImageUpload={() => imageFileInputRef.current?.click()}
+            itemsCount={items.length}
+          />
+        </div>
 
-        {/* RIGHT INSPECTOR: Contextual Properties */}
-        <StudioInspector
-          fitMode={fitMode}
-          onChangeFitMode={setFitMode}
-          globalDuration={globalDuration}
-          onChangeGlobalDuration={setGlobalDuration}
-          onApplyFramingToAll={handleApplyFramingToAll}
-          activeItem={activeItem}
-          onUpdateActiveItem={(changes) => {
-            if (activeItemIndex === null) return;
-            const updated = [...items];
-            updated[activeItemIndex] = { ...updated[activeItemIndex], ...changes };
-            setItems(updated);
-          }}
-          onAutoSnapBeats={handleAutoSnapBeats}
-          beatFilter={beatFilter}
-          onChangeBeatFilter={setBeatFilter}
-          audioBuffer={audioBuffer}
-          activeBeatCount={activeBeatCount}
-        />
+      </main>
 
-      </div>
-
-      {/* 3. MULTI-TRACK PROFESSIONAL TIMELINE */}
-      <StudioTimeline
-        audioPlayer={audioPlayerRef.current}
-        audioBuffer={audioBuffer}
-        setAudioBuffer={setAudioBuffer}
-        audioName={audioName}
-        trimStart={trimStart}
-        setTrimStart={setTrimStart}
-        trimEnd={trimEnd}
-        setTrimEnd={setTrimEnd}
+      {/* 3. BOTTOM CLEAN FILMSTRIP TIMELINE */}
+      <CleanTimeline
         items={items}
         setItems={setItems}
         currentTime={currentTime}
         setCurrentTime={setCurrentTime}
-        isPlaying={isPlaying}
-        setIsPlaying={setIsPlaying}
+        totalDuration={totalDuration}
         globalDuration={globalDuration}
-        onOpenAudioUpload={() => audioFileInputRef.current?.click()}
+        audioBuffer={audioBuffer}
+        audioPlayer={audioPlayerRef.current}
+        onOpenImageUpload={() => imageFileInputRef.current?.click()}
+        activeItemIndex={activeItemIndex}
+        onSelectItem={setActiveItemIndex}
       />
 
       {/* HIDDEN FILE INPUTS */}
@@ -424,45 +341,7 @@ export default function App() {
         }}
       />
 
-      {/* 4. MODALS */}
-      <OnboardingTourModal
-        isOpen={isTourOpen}
-        onClose={handleCloseTour}
-      />
-
-      <ProjectManagerModal
-        isOpen={isProjectManagerOpen}
-        onClose={() => setIsProjectManagerOpen(false)}
-        projects={projects}
-        currentProjectId={currentProjectId}
-        onSelectProject={(id) => {
-          const proj = projects.find((p) => p.id === id);
-          if (proj) {
-            setCurrentProjectId(proj.id);
-            setProjectTitle(proj.title);
-          }
-        }}
-        onCreateProject={handleCreateProject}
-        onDeleteProject={handleDeleteProject}
-        onDuplicateProject={handleDuplicateProject}
-      />
-
-      {selectedItemForEdit && (
-        <ItemEditorModal
-          item={selectedItemForEdit}
-          index={selectedItemIndex}
-          isOpen={Boolean(selectedItemForEdit)}
-          onClose={() => setSelectedItemForEdit(null)}
-          onSave={(updatedItem) => {
-            const updated = [...items];
-            updated[selectedItemIndex] = updatedItem;
-            setItems(updated);
-            setSelectedItemForEdit(null);
-          }}
-          globalDuration={globalDuration}
-        />
-      )}
-
+      {/* 4. EXPORT MODAL */}
       {isExportModalOpen && (
         <ExportModal
           isOpen={isExportModalOpen}
