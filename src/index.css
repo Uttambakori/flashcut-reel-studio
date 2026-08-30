@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #f8f6f1;
+    --bg-card: #ffffff;
+    --bg-biscuit: #f4efea;
+    --bg-biscuit-hover: #eae4dd;
+    --border-subtle: #eae4dc;
+    --border-strong: #d4cdc3;
+    --text-primary: #18181b;
+    --text-secondary: #71717a;
+    --text-tertiary: #a1a1aa;
+    --accent-coral: #ee603e;
+    --accent-coral-hover: #e04f2d;
+  }
+
+  .dark {
+    --bg-canvas: #121110;
+    --bg-card: #1c1a18;
+    --bg-biscuit: #272522;
+    --bg-biscuit-hover: #33302c;
+    --border-subtle: #302e2a;
+    --border-strong: #45423c;
+    --text-primary: #f5f3ef;
+    --text-secondary: #a8a29e;
+    --text-tertiary: #78716c;
+    --accent-coral: #ff6b4a;
+    --accent-coral-hover: #ee603e;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Plus Jakarta Sans", "Inter", -apple-system, sans-serif;
+    letter-spacing: -0.01em;
+    overflow-x: hidden;
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    transition: background-color 0.25s ease, color 0.25s ease;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-display {
+    font-family: "Newsreader", Georgia, serif;
+    letter-spacing: -0.02em;
+  }
+
+  .font-mono {
+    font-family: "JetBrains Mono", monospace;
+  }
+}
+
+/* Design System Pill Elements from Reference */
+.pill-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1.25rem;
+  border-radius: 9999px;
+  background-color: #18181b;
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.dark .pill-btn-primary {
+  background-color: #ffffff;
+  color: #18181b;
+}
+
+.pill-btn-primary:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.pill-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1.25rem;
+  border-radius: 9999px;
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.pill-btn-secondary:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-biscuit);
+}
+
+.pill-btn-biscuit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1.25rem;
+  border-radius: 9999px;
+  background-color: var(--bg-biscuit);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.pill-btn-biscuit:hover {
+  background-color: var(--bg-biscuit-hover);
+}
+
+/* Tags & Badges matching Design System */
+.pill-tag-coral {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.875rem;
+  border-radius: 9999px;
+  background-color: var(--accent-coral);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.pill-tag-biscuit {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.875rem;
+  border-radius: 9999px;
+  background-color: var(--bg-biscuit);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.pill-tag-outline {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.875rem;
+  border-radius: 9999px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+/* Minimalist Scrollbars */
+::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
+
+/* Range input styling */
+input[type="range"] {
+  accent-color: var(--accent-coral);
+}
