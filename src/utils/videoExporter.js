@@ -186,8 +186,8 @@ async function exportWithWebCodecs({
     const slideInfo = getSlideAtTime(timelineData, currentTime);
 
     if (slideInfo) {
-      const currentImgEl = imageElements.get(slideInfo.item.id);
-      const nextImgEl = slideInfo.nextItem ? imageElements.get(slideInfo.nextItem.id) : null;
+      const currentImgEl = imageElements ? imageElements.get(slideInfo.item.id) : null;
+      const nextImgEl = slideInfo.nextItem && imageElements ? imageElements.get(slideInfo.nextItem.id) : null;
 
       renderFrame(ctx, {
         targetWidth: width,
@@ -361,8 +361,8 @@ async function exportWithMediaRecorder({
         const slideInfo = getSlideAtTime(timelineData, currentTime);
 
         if (slideInfo) {
-          const currentImgEl = imageElements.get(slideInfo.item.id);
-          const nextImgEl = slideInfo.nextItem ? imageElements.get(slideInfo.nextItem.id) : null;
+          const currentImgEl = imageElements ? imageElements.get(slideInfo.item.id) : null;
+          const nextImgEl = slideInfo.nextItem && imageElements ? imageElements.get(slideInfo.nextItem.id) : null;
 
           renderFrame(ctx, {
             targetWidth: width,

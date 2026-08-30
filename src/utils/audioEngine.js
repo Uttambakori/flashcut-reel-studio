@@ -363,6 +363,15 @@ export class AudioPlayer {
     this.currentOffset = 0;
   }
 
+  loadBuffer(bufferOrTrack, trimStart = 0, trimEnd = null) {
+    if (!bufferOrTrack) return;
+    if (bufferOrTrack.isHtmlAudio || bufferOrTrack.audioElement) {
+      this.setHtmlAudio(bufferOrTrack.audioElement, bufferOrTrack.duration, trimStart, trimEnd);
+    } else {
+      this.setBuffer(bufferOrTrack, trimStart, trimEnd);
+    }
+  }
+
   setTrim(trimStart, trimEnd) {
     this.trimStart = Math.max(0, trimStart);
     const maxDur = this.buffer ? this.buffer.duration : this.audioElement ? this.audioElement.duration : trimEnd;

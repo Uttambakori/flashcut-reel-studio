@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { Loader2, Music, CheckCircle2 } from "lucide-react";
 import CleanHeader from "./components/CleanHeader";
 import CleanViewport from "./components/CleanViewport";
 import CleanControls from "./components/CleanControls";
@@ -6,11 +7,11 @@ import CleanTimeline from "./components/CleanTimeline";
 import ExportModal from "./components/ExportModal";
 import { SAMPLE_IMAGES } from "./utils/sampleImages";
 import { ASPECT_RATIOS } from "./utils/canvasRenderer";
-import { AudioPlayer, decodeAudioData } from "./utils/audioEngine";
+import { AudioPlayer, decodeAudioData, getAudioContext } from "./utils/audioEngine";
 import { detectBeats, snapImagesToBeats } from "./utils/beatDetector";
 
 export default function App() {
-  // 1. Theme state: 'light' or 'dark' (defaults to light as in the design system reference)
+  // 1. Theme: 'light' (default) or 'dark'
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem("flashcut_theme") || "light";
   });
@@ -25,9 +26,10 @@ export default function App() {
     }
   }, [theme]);
 
-  // 2. Media Items (Defaults to 9 real aesthetic artwork & 4:1 Midjourney stills)
+  // 2. Initial Media Items: 10 Numbered Aesthetic Template Frames (01 to 10)
+  // Self-contained data URIs — 100% loaded instantly in the viewport, zero network failures!
   const [items, setItems] = useState(() => {
-    const saved = localStorage.getItem("flashcut_items_v3");
+    const saved = localStorage.getItem("flashcut_items_numbered_v4");
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -50,12 +52,14 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
 
-  // 5. Audio State
+  // 5. Audio State & Loading Indicator
   const [audioBuffer, setAudioBuffer] = useState(null);
   const [audioName, setAudioName] = useState(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(15.0);
   const [detectedBeats, setDetectedBeats] = useState([]);
+  const [isAudioLoading, setIsAudioLoading] = useState(false);
+  const [audioStatusMsg, setAudioStatusMsg] = useState("");
 
   const audioPlayerRef = useRef(null);
   if (!audioPlayerRef.current) {
@@ -73,7 +77,6 @@ export default function App() {
   const preloadImage = (id, url) => {
     return new Promise((resolve) => {
       const img = new Image();
-      img.crossOrigin = "anonymous";
       img.onload = () => resolve({ id, img });
       img.onerror = () => resolve({ id, img: null });
       img.src = url;
@@ -101,7 +104,7 @@ export default function App() {
 
   // Persist items in localStorage
   useEffect(() => {
-    localStorage.setItem("flashcut_items_v3", JSON.stringify(items));
+    localStorage.setItem("flashcut_items_numbered_v4", JSON.stringify(items));
   }, [items]);
 
   // Synchronize Audio Player Clock with Canvas & Scrubber
@@ -113,6 +116,7 @@ export default function App() {
     };
     player.onEnded = () => {
       setIsPlaying(false);
+      setCurrentTime(0);
     };
   }, []);
 
@@ -122,6 +126,7 @@ export default function App() {
       setDetectedBeats([]);
       return;
     }
+    const duration = (trimEnd || audioBuffer.duration) - trimStart;
     const detected = detectBeats(audioBuffer, {
       startTime: trimStart,
       endTime: trimEnd || audioBuffer.duration,
@@ -138,9 +143,16 @@ export default function App() {
 
   // Master Play / Pause
   const handleTogglePlay = (shouldPlay) => {
+    // Ensure Web Audio Context is unlocked on user interaction
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+
     setIsPlaying(shouldPlay);
     const player = audioPlayerRef.current;
     if (!player) return;
+
     if (shouldPlay) {
       player.play(currentTime);
     } else {
@@ -190,18 +202,18 @@ export default function App() {
     setItems(updated);
   };
 
-  // Reset to Curated Master Artworks Presets
+  // Reset to the 10 Numbered Template Frames
   const handleLoadPresets = () => {
     setItems(SAMPLE_IMAGES);
     setActiveItemIndex(0);
     handleRewind();
   };
 
-  // Image Upload Handler
+  // Image Upload Handler: User photos append or replace the initial templates
   const handleImageFiles = (files) => {
     if (!files || !files.length) return;
     const newItems = Array.from(files).map((file, idx) => ({
-      id: `custom-${Date.now()}-${idx}`,
+      id: `photo-${Date.now()}-${idx}`,
       url: URL.createObjectURL(file),
       name: file.name.replace(/\.[^/.]+$/, ""),
       duration: globalDuration,
@@ -210,22 +222,43 @@ export default function App() {
       panY: 0,
       panX: 0,
     }));
-    setItems((prev) => [...prev, ...newItems]);
+
+    // If still on default templates, replace them cleanly!
+    const isStillOnDefault = items.every((it) => it.id.startsWith("default-frame-"));
+    if (isStillOnDefault) {
+      setItems(newItems);
+    } else {
+      setItems((prev) => [...prev, ...newItems]);
+    }
+    setActiveItemIndex(0);
   };
 
-  // Audio Upload Handler
+  // Audio Upload Handler with Visual Loading Feedback
   const handleAudioFile = async (file) => {
     if (!file) return;
+    setIsAudioLoading(true);
+    setAudioStatusMsg("Decoding audio & analyzing beat transients...");
+
     try {
       const buffer = await decodeAudioData(file);
       setAudioBuffer(buffer);
-      setAudioName(file.name.replace(/\.[^/.]+$/, ""));
+      const cleanName = file.name.replace(/\.[^/.]+$/, "");
+      setAudioName(cleanName);
       setTrimStart(0);
       const endSec = Math.min(buffer.duration, 30.0);
       setTrimEnd(endSec);
+
+      // Load buffer into player with trim window
       audioPlayerRef.current.loadBuffer(buffer, 0, endSec);
+
+      setAudioStatusMsg("Audio ready! Beats mapped to timeline.");
+      setTimeout(() => {
+        setIsAudioLoading(false);
+      }, 800);
     } catch (err) {
       console.error("Failed to decode audio:", err);
+      alert(err.message || "Could not read audio file. Please try a standard MP3 or WAV.");
+      setIsAudioLoading(false);
     }
   };
 
@@ -252,10 +285,20 @@ export default function App() {
         itemsCount={items.length}
       />
 
-      {/* 2. MAIN STAGE (Balanced Viewport + Clean Controls Card) */}
-      <main className="flex-1 w-full max-w-[1240px] mx-auto px-4 sm:px-6 py-2 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      {/* AUDIO LOADING OVERLAY TOAST */}
+      {isAudioLoading && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--bg-card)] border border-[var(--border-subtle)] px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-fadeIn">
+          <Loader2 className="w-4 h-4 text-[var(--accent-coral)] animate-spin" />
+          <span className="text-xs font-medium text-[var(--text-primary)]">
+            {audioStatusMsg}
+          </span>
+        </div>
+      )}
+
+      {/* 2. MAIN STAGE (Cinema Monitor Viewport + Design System Controls Card) */}
+      <main className="flex-1 w-full max-w-[1240px] mx-auto px-4 sm:px-6 py-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         
-        {/* Left / Center Viewport Stage (Col 7) */}
+        {/* Left Viewport Stage (Col 7) */}
         <div className="lg:col-span-7 flex justify-center">
           <CleanViewport
             items={items}
@@ -284,7 +327,6 @@ export default function App() {
             globalDuration={globalDuration}
             onChangeGlobalDuration={(val) => {
               setGlobalDuration(val);
-              // Update all non-hero items to match selected rhythm
               setItems((prev) =>
                 prev.map((it) => (it.isHero ? it : { ...it, duration: val }))
               );
@@ -307,7 +349,7 @@ export default function App() {
 
       </main>
 
-      {/* 3. BOTTOM CLEAN FILMSTRIP TIMELINE */}
+      {/* 3. BOTTOM TIMELINE (Filmstrip + Audio Waveform with Trims & Beats) */}
       <CleanTimeline
         items={items}
         setItems={setItems}
@@ -320,6 +362,11 @@ export default function App() {
         onOpenImageUpload={() => imageFileInputRef.current?.click()}
         activeItemIndex={activeItemIndex}
         onSelectItem={setActiveItemIndex}
+        trimStart={trimStart}
+        setTrimStart={setTrimStart}
+        trimEnd={trimEnd}
+        setTrimEnd={setTrimEnd}
+        detectedBeats={detectedBeats}
       />
 
       {/* HIDDEN FILE INPUTS */}
@@ -334,27 +381,27 @@ export default function App() {
       <input
         ref={audioFileInputRef}
         type="file"
-        accept="audio/*"
+        accept="audio/*,video/mp4,video/*"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.[0]) handleAudioFile(e.target.files[0]);
         }}
       />
 
-      {/* 4. EXPORT MODAL */}
+      {/* 4. EXPORT MODAL (With correctly matched props and imageElements passed) */}
       {isExportModalOpen && (
         <ExportModal
           isOpen={isExportModalOpen}
           onClose={() => setIsExportModalOpen(false)}
           items={items}
           globalDuration={globalDuration}
-          aspectRatio={currentAspectRatio}
+          aspectRatioKey={aspectRatioKey}
           fitMode={fitMode}
           transitionEffect={transitionEffect}
+          imageElements={imageElements}
           audioBuffer={audioBuffer}
           trimStart={trimStart}
-          trimEnd={trimEnd}
-          audioPlayer={audioPlayerRef.current}
+          audioName={audioName}
         />
       )}
 

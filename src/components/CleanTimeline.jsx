@@ -1,5 +1,5 @@
-import React, { useRef, useEffect, useState } from "react";
-import { Plus, Star, X, Zap, Music, Check, Volume2, VolumeX } from "lucide-react";
+import React, { useRef, useEffect, useState, useCallback } from "react";
+import { Plus, Star, X, Zap, Music, Volume2, VolumeX, SlidersHorizontal } from "lucide-react";
 import { extractWaveformData } from "../utils/beatDetector";
 
 export default function CleanTimeline({
@@ -14,11 +14,25 @@ export default function CleanTimeline({
   onOpenImageUpload,
   activeItemIndex,
   onSelectItem,
+  trimStart,
+  setTrimStart,
+  trimEnd,
+  setTrimEnd,
+  detectedBeats = [],
 }) {
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [waveformData, setWaveformData] = useState(null);
-  const scrubberRef = useRef(null);
+  const [draggingTrim, setDraggingTrim] = useState(null); // 'start' | 'end' | null
+
+  const waveformCanvasRef = useRef(null);
+  const timelineTrackRef = useRef(null);
+
+  const audioDuration = audioBuffer
+    ? (audioBuffer.duration && !isNaN(audioBuffer.duration) ? audioBuffer.duration : 15)
+    : 15;
+
+  const currentTrimEnd = trimEnd || audioDuration;
 
   // Extract waveform when audioBuffer is present
   useEffect(() => {
@@ -26,11 +40,127 @@ export default function CleanTimeline({
       setWaveformData(null);
       return;
     }
-    const peaks = extractWaveformData(audioBuffer, 320);
+    const peaks = extractWaveformData(audioBuffer, 400);
     setWaveformData(peaks);
   }, [audioBuffer]);
 
-  // Drag handlers
+  // Draw Audio Waveform, Beat Markers, and Trim Mask on Canvas
+  useEffect(() => {
+    const canvas = waveformCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+
+    const centerY = height / 2;
+
+    if (!waveformData) {
+      // Empty track placeholder
+      ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+      ctx.fillRect(0, 0, width, height);
+      return;
+    }
+
+    const startX = (trimStart / audioDuration) * width;
+    const endX = (currentTrimEnd / audioDuration) * width;
+
+    // Draw Dimmed Outside Trim Regions
+    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.fillRect(0, 0, startX, height);
+    ctx.fillRect(endX, 0, width - endX, height);
+
+    // Draw Waveform Bars
+    const barWidth = width / waveformData.length;
+    waveformData.forEach((peak, i) => {
+      const x = i * barWidth;
+      const progressSec = (i / waveformData.length) * audioDuration;
+      const isInsideTrim = progressSec >= trimStart && progressSec <= currentTrimEnd;
+      const isPastPlayhead = isInsideTrim && progressSec <= trimStart + currentTime;
+
+      const barHeight = Math.max(2, peak * (height - 8));
+
+      if (isPastPlayhead) {
+        ctx.fillStyle = "#ff6e40"; // Coral accent for played
+      } else if (isInsideTrim) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+      } else {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+      }
+
+      ctx.fillRect(x, centerY - barHeight / 2, Math.max(1, barWidth - 1), barHeight);
+    });
+
+    // Draw Beat Markers (Diamond pins)
+    detectedBeats.forEach((beat) => {
+      const t = typeof beat === "number" ? beat : beat.time;
+      if (t >= 0 && t <= audioDuration) {
+        const markerX = (t / audioDuration) * width;
+        ctx.fillStyle = "#ff6e40";
+        ctx.beginPath();
+        ctx.moveTo(markerX, 0);
+        ctx.lineTo(markerX + 3, 5);
+        ctx.lineTo(markerX, 10);
+        ctx.lineTo(markerX - 3, 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+  }, [waveformData, detectedBeats, trimStart, currentTrimEnd, audioDuration, currentTime]);
+
+  // Trim Drag Handlers
+  const handleMouseMove = useCallback(
+    (e) => {
+      if (!draggingTrim || !timelineTrackRef.current) return;
+      const rect = timelineTrackRef.current.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const ratio = Math.max(0, Math.min(1, clickX / rect.width));
+      const targetSec = ratio * audioDuration;
+
+      if (draggingTrim === "start") {
+        const newStart = Math.max(0, Math.min(targetSec, currentTrimEnd - 0.5));
+        setTrimStart(newStart);
+        if (audioPlayer) audioPlayer.setTrim(newStart, currentTrimEnd);
+      } else if (draggingTrim === "end") {
+        const newEnd = Math.min(audioDuration, Math.max(targetSec, trimStart + 0.5));
+        setTrimEnd(newEnd);
+        if (audioPlayer) audioPlayer.setTrim(trimStart, newEnd);
+      }
+    },
+    [draggingTrim, audioDuration, trimStart, currentTrimEnd, setTrimStart, setTrimEnd, audioPlayer]
+  );
+
+  const handleMouseUp = useCallback(() => {
+    setDraggingTrim(null);
+  }, []);
+
+  useEffect(() => {
+    if (draggingTrim) {
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", handleMouseUp);
+      return () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", handleMouseUp);
+      };
+    }
+  }, [draggingTrim, handleMouseMove, handleMouseUp]);
+
+  // Track click to seek
+  const handleTrackClick = (e) => {
+    if (draggingTrim) return;
+    const rect = timelineTrackRef.current?.getBoundingClientRect();
+    if (!rect || audioDuration <= 0) return;
+    const clickX = e.clientX - rect.left;
+    const ratio = Math.max(0, Math.min(1, clickX / rect.width));
+    const targetSec = ratio * audioDuration;
+    const offsetInTrim = Math.max(0, Math.min(currentTrimEnd - trimStart, targetSec - trimStart));
+    setCurrentTime(offsetInTrim);
+    if (audioPlayer) audioPlayer.seek(offsetInTrim);
+  };
+
+  // Filmstrip Drag & Drop
   const handleDragStart = (idx, e) => {
     setDraggedIndex(idx);
     e.dataTransfer.effectAllowed = "move";
@@ -56,7 +186,6 @@ export default function CleanTimeline({
     setDragOverIndex(null);
   };
 
-  // Toggle Hero
   const toggleHero = (e, index) => {
     e.stopPropagation();
     const updated = [...items];
@@ -65,29 +194,24 @@ export default function CleanTimeline({
     updated[index] = {
       ...it,
       isHero: nextIsHero,
-      duration: nextIsHero ? Math.max(0.5, (it.duration || globalDuration) * 2.5) : null,
+      duration: nextIsHero ? Math.max(0.5, (it.duration || globalDuration) * 2.5) : globalDuration,
     };
     setItems(updated);
   };
 
-  // Scrubber click
-  const handleScrubberClick = (e) => {
-    const rect = scrubberRef.current?.getBoundingClientRect();
-    if (!rect || totalDuration <= 0) return;
-    const clickX = e.clientX - rect.left;
-    const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-    const newTime = ratio * totalDuration;
-    setCurrentTime(newTime);
-    if (audioPlayer) audioPlayer.seek(newTime);
-  };
-
-  const progressPercent = totalDuration > 0 ? (currentTime / totalDuration) * 100 : 0;
+  const trimWindow = Math.max(0.1, currentTrimEnd - trimStart);
+  const playheadPercent = Math.min(
+    100,
+    Math.max(0, ((trimStart + currentTime) / audioDuration) * 100)
+  );
+  const trimStartPercent = (trimStart / audioDuration) * 100;
+  const trimEndPercent = (currentTrimEnd / audioDuration) * 100;
 
   return (
-    <div className="w-full max-w-[1240px] mx-auto px-4 sm:px-6 pt-2 pb-6 select-none font-sans">
+    <div className="w-full max-w-[1240px] mx-auto px-4 sm:px-6 pt-1 pb-4 select-none font-sans space-y-3">
       
-      {/* 1. HORIZONTAL FILMSTRIP ROW */}
-      <div className="flex items-center gap-2.5 overflow-x-auto pb-3 pt-1 scrollbar-thin">
+      {/* 1. PHOTO FILMSTRIP ROW */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
         {items.map((item, idx) => {
           const isSelected = idx === activeItemIndex;
           const dur = (item.duration || globalDuration).toFixed(2);
@@ -101,41 +225,38 @@ export default function CleanTimeline({
               onDragOver={(e) => handleDragOver(idx, e)}
               onDrop={(e) => handleDrop(idx, e)}
               onClick={() => onSelectItem(idx)}
-              className={`h-24 min-w-[96px] rounded-2xl overflow-hidden relative cursor-pointer flex flex-col justify-between p-2 border transition-all flex-shrink-0 group ${
+              className={`h-20 min-w-[80px] rounded-2xl overflow-hidden relative cursor-pointer flex flex-col justify-between p-1.5 border transition-all flex-shrink-0 group ${
                 isSelected
-                  ? "border-[var(--accent-coral)] shadow-md ring-2 ring-[var(--accent-coral)]/30 scale-[1.02]"
+                  ? "border-[var(--accent-coral)] shadow-sm ring-2 ring-[var(--accent-coral)]/30 scale-[1.02]"
                   : isTarget
                   ? "border-[var(--accent-coral)] scale-105"
                   : "border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-card)]"
               }`}
             >
-              {/* Photo Thumbnail */}
               <img
                 src={item.url}
                 alt={item.name}
                 className="absolute inset-0 w-full h-full object-cover pointer-events-none"
               />
-
-              {/* Dark Gradient Overlay for Legibility */}
               <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/60 pointer-events-none" />
 
-              {/* Top Row: Index Badge & Hero Star */}
+              {/* Top Tag & Hero Star */}
               <div className="relative z-10 flex items-center justify-between">
-                <span className="text-[10px] font-mono text-white/90 bg-black/60 px-1.5 py-0.5 rounded-full">
+                <span className="text-[9px] font-mono text-white/90 bg-black/60 px-1.5 py-0.5 rounded-full">
                   #{idx + 1}
                 </span>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <button
                     onClick={(e) => toggleHero(e, idx)}
-                    className={`p-1 rounded-full transition-colors cursor-pointer ${
+                    className={`p-0.5 rounded-full transition-colors cursor-pointer ${
                       item.isHero
                         ? "text-amber-400 bg-black/60"
                         : "text-white/40 hover:text-amber-300"
                     }`}
                     title={item.isHero ? "Hero frame hold" : "Make hero frame"}
                   >
-                    <Star className="w-3 h-3 fill-current" />
+                    <Star className="w-2.5 h-2.5 fill-current" />
                   </button>
 
                   <button
@@ -143,21 +264,21 @@ export default function CleanTimeline({
                       e.stopPropagation();
                       setItems((prev) => prev.filter((_, i) => i !== idx));
                     }}
-                    className="p-0.5 rounded-full text-white/40 hover:text-rose-400 hover:bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                    className="p-0.5 rounded-full text-white/40 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                     title="Remove"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-2.5 h-2.5" />
                   </button>
                 </div>
               </div>
 
-              {/* Bottom Row: Duration Badge */}
+              {/* Bottom Duration Badge */}
               <div className="relative z-10 flex items-center justify-between">
-                <span className="text-[10px] font-mono font-bold text-white bg-black/70 px-2 py-0.5 rounded-full shadow-xs">
+                <span className="text-[9px] font-mono font-bold text-white bg-black/70 px-1.5 py-0.2 rounded-full shadow-xs">
                   {dur}s
                 </span>
                 {item.framing && (
-                  <span className="text-[9px] font-mono text-white/70 bg-black/50 px-1.5 py-0.5 rounded-full truncate max-w-[50px]">
+                  <span className="text-[8px] font-mono text-white/70 bg-black/50 px-1 rounded-full truncate max-w-[40px]">
                     {item.framing}
                   </span>
                 )}
@@ -166,47 +287,80 @@ export default function CleanTimeline({
           );
         })}
 
-        {/* Add Photo Card */}
+        {/* Add Photo Button */}
         <button
           onClick={onOpenImageUpload}
-          className="h-24 min-w-[96px] rounded-2xl border-2 border-dashed border-[var(--border-subtle)] hover:border-[var(--accent-coral)] bg-[var(--bg-biscuit)] hover:bg-[var(--bg-biscuit-hover)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all cursor-pointer flex-shrink-0"
+          className="h-20 min-w-[80px] rounded-2xl border border-dashed border-[var(--border-subtle)] hover:border-[var(--accent-coral)] bg-[var(--bg-biscuit)] hover:bg-[var(--bg-biscuit-hover)] flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all cursor-pointer flex-shrink-0"
         >
-          <Plus className="w-5 h-5 text-[var(--accent-coral)]" />
-          <span className="text-[11px] font-semibold">Add Photo</span>
+          <Plus className="w-4 h-4 text-[var(--accent-coral)]" />
+          <span className="text-[10px] font-semibold">Add Photo</span>
         </button>
       </div>
 
-      {/* 2. PROGRESS SCRUBBER BAR */}
-      <div className="mt-2 space-y-1">
-        <div
-          ref={scrubberRef}
-          onClick={handleScrubberClick}
-          className="relative h-3 bg-[var(--bg-biscuit)] hover:bg-[var(--bg-biscuit-hover)] rounded-full cursor-pointer overflow-hidden border border-[var(--border-subtle)] transition-colors"
-        >
-          {/* Progress Fill */}
-          <div
-            className="absolute top-0 bottom-0 left-0 bg-[var(--accent-coral)] rounded-full transition-all duration-75"
-            style={{ width: `${progressPercent}%` }}
-          />
-
-          {/* Waveform Visualization Overlay (if audio) */}
-          {waveformData && (
-            <div className="absolute inset-0 flex items-center justify-between px-2 opacity-40 pointer-events-none">
-              {Array.from(waveformData.slice(0, 80)).map((val, i) => (
-                <span
-                  key={i}
-                  className="w-[2px] bg-black/70 dark:bg-white/70 rounded-full"
-                  style={{ height: `${Math.max(2, val * 10)}px` }}
-                />
-              ))}
-            </div>
-          )}
+      {/* 2. AUDIO WAVEFORM TRACK WITH TRIM HANDLES & BEATS */}
+      <div className="space-y-1 bg-[var(--bg-card)] border border-[var(--border-subtle)] p-2 rounded-2xl">
+        <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] px-1">
+          <div className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-coral)]" />
+            <span className="font-bold text-[var(--text-primary)]">Audio Timeline & Trims</span>
+            {detectedBeats.length > 0 && (
+              <span className="text-[var(--accent-coral)] font-semibold">
+                • {detectedBeats.length} Beats
+              </span>
+            )}
+          </div>
+          <span>
+            Trim Window: {trimStart.toFixed(1)}s – {currentTrimEnd.toFixed(1)}s ({trimWindow.toFixed(1)}s)
+          </span>
         </div>
 
-        {/* Scrubber Legend */}
-        <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] px-1">
-          <span>{items.length} clips • Tap clip to select</span>
-          <span>{totalDuration.toFixed(2)}s total</span>
+        {/* Interactive Waveform Track */}
+        <div
+          ref={timelineTrackRef}
+          onClick={handleTrackClick}
+          className="relative h-12 bg-[var(--bg-biscuit)] rounded-xl cursor-pointer overflow-hidden border border-[var(--border-subtle)]"
+        >
+          {/* Canvas Waveform */}
+          <canvas
+            ref={waveformCanvasRef}
+            width={800}
+            height={48}
+            className="w-full h-full object-fill pointer-events-none"
+          />
+
+          {/* Left Trim Handle [ */}
+          <div
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              setDraggingTrim("start");
+            }}
+            className="absolute top-0 bottom-0 w-3 bg-[var(--accent-coral)] hover:bg-[#ff855f] cursor-ew-resize flex items-center justify-center z-20 shadow-md group transition-transform active:scale-105"
+            style={{ left: `${trimStartPercent}%` }}
+            title="Drag to adjust Trim Start"
+          >
+            <div className="w-[1px] h-4 bg-white/80" />
+          </div>
+
+          {/* Right Trim Handle ] */}
+          <div
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              setDraggingTrim("end");
+            }}
+            className="absolute top-0 bottom-0 w-3 bg-[var(--accent-coral)] hover:bg-[#ff855f] cursor-ew-resize flex items-center justify-center z-20 shadow-md group transition-transform active:scale-105 -translate-x-full"
+            style={{ left: `${trimEndPercent}%` }}
+            title="Drag to adjust Trim End"
+          >
+            <div className="w-[1px] h-4 bg-white/80" />
+          </div>
+
+          {/* Scrubber Playhead Needle */}
+          <div
+            className="absolute top-0 bottom-0 w-[2px] bg-white shadow-md pointer-events-none z-30 transition-transform duration-75"
+            style={{ left: `${playheadPercent}%` }}
+          >
+            <div className="w-2.5 h-2.5 bg-[var(--accent-coral)] rounded-full -translate-x-[4px] -translate-y-1 shadow-xs border border-white" />
+          </div>
         </div>
       </div>
 
