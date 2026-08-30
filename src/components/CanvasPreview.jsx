@@ -72,6 +72,8 @@ export default function CanvasPreview({
       elapsedInSlide: activeSlideInfo.elapsedInSlide,
       slideDuration: activeSlideInfo.slideDuration,
       progress: activeSlideInfo.progress,
+      currentItem: activeSlideInfo.item,
+      nextItem: activeSlideInfo.nextItem,
     });
   }, [activeSlideInfo, imageElements, fitMode, transitionEffect]);
 

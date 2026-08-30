@@ -1,5 +1,20 @@
-import React from "react";
-import { X, Star, Clock, ArrowLeft, ArrowRight, Copy, Trash2, Check } from "lucide-react";
+import React, { useState } from "react";
+import {
+  X,
+  Star,
+  Clock,
+  ArrowLeft,
+  ArrowRight,
+  Copy,
+  Trash2,
+  Check,
+  RotateCw,
+  Crop,
+  Layers,
+  Sparkles,
+  Maximize2,
+  Sliders,
+} from "lucide-react";
 
 export default function ItemEditorModal({
   item,
@@ -8,6 +23,8 @@ export default function ItemEditorModal({
   globalDuration,
   onClose,
   onUpdateDuration,
+  onUpdateFraming,
+  onApplyFramingToAll,
   onMove,
   onDuplicate,
   onDelete,
@@ -17,6 +34,14 @@ export default function ItemEditorModal({
   const isHero = item.duration !== null && item.duration !== undefined && item.duration > 0;
   const currentItemDuration = isHero ? item.duration : globalDuration;
 
+  // Framing state for this item
+  const [fitMode, setFitMode] = useState(item.fitMode || "ambient-blur");
+  const [panY, setPanY] = useState(item.panY || 0);
+  const [panX, setPanX] = useState(item.panX || 0);
+  const [zoom, setZoom] = useState(item.zoom || 1.0);
+  const [rotation, setRotation] = useState(item.rotation || 0);
+  const [appliedAllNotice, setAppliedAllNotice] = useState(false);
+
   const HERO_PRESETS = [
     { label: "0.8s", val: 0.8 },
     { label: "1.2s", val: 1.2 },
@@ -25,107 +50,361 @@ export default function ItemEditorModal({
     { label: "3.0s", val: 3.0 },
   ];
 
+  const FRAMING_MODES = [
+    {
+      id: "ambient-blur",
+      label: "Ambient Blur",
+      desc: "Lush blurred background fills 9:16 with zero black bars",
+    },
+    {
+      id: "triple-stack",
+      label: "Cinematic 3-Stack",
+      desc: "Stacks 4:1 wide image 3 times vertically (Viral Reel look)",
+    },
+    {
+      id: "cover",
+      label: "Zoom to Fill",
+      desc: "Scales image to cover entire 9:16 screen",
+    },
+    {
+      id: "contain",
+      label: "Studio Matte",
+      desc: "Shows 100% of image with clean dark letterbox",
+    },
+  ];
+
+  const updateFramingState = (updates) => {
+    const nextState = {
+      fitMode,
+      panX,
+      panY,
+      zoom,
+      rotation,
+      ...updates,
+    };
+    if (updates.fitMode !== undefined) setFitMode(updates.fitMode);
+    if (updates.panX !== undefined) setPanX(updates.panX);
+    if (updates.panY !== undefined) setPanY(updates.panY);
+    if (updates.zoom !== undefined) setZoom(updates.zoom);
+    if (updates.rotation !== undefined) setRotation(updates.rotation);
+
+    if (onUpdateFraming) {
+      onUpdateFraming(item.id, nextState);
+    }
+  };
+
+  const handleRotate = () => {
+    const nextRotation = (rotation + 90) % 360;
+    updateFramingState({ rotation: nextRotation });
+  };
+
+  const handleApplyToAll = () => {
+    if (onApplyFramingToAll) {
+      onApplyFramingToAll({
+        fitMode,
+        panX,
+        panY,
+        zoom,
+        rotation,
+      });
+      setAppliedAllNotice(true);
+      setTimeout(() => setAppliedAllNotice(false), 3000);
+    }
+  };
+
+  const handleResetFraming = () => {
+    updateFramingState({
+      fitMode: "ambient-blur",
+      panX: 0,
+      panY: 0,
+      zoom: 1.0,
+      rotation: 0,
+    });
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn font-sans">
+      <div className="bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col transition-colors max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-950/60">
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded bg-purple-950 text-purple-300 font-mono text-xs font-bold border border-purple-800/60">
-              #{index + 1}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-biscuit)]">
+          <div className="flex items-center gap-2.5">
+            <span className="pill-tag-coral text-xs">
+              Frame #{index + 1} of {totalItems}
             </span>
-            <h3 className="text-sm font-bold text-white">
-              Frame Settings & Long Cut
+            <h3 className="text-base font-normal text-[var(--text-primary)] font-display tracking-tight">
+              Image Framing & Timing
             </h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
-          {/* Image Preview */}
-          <div className="relative w-full h-52 bg-slate-950 rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center">
-            <img
-              src={item.url}
-              alt={item.name}
-              className="max-w-full max-h-full object-contain rounded-lg"
-            />
-            {isHero && (
-              <div className="absolute top-3 left-3 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-bold px-3 py-1 rounded-full shadow-lg flex items-center gap-1.5">
-                <Star className="w-3.5 h-3.5 fill-white" />
-                <span>Hero Frame: {item.duration}s</span>
+        {/* Scrollable Body */}
+        <div className="p-6 space-y-6 overflow-y-auto">
+          {/* TOP SECTION: LIVE 9:16 PREVIEW & QUICK ROTATE */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 items-center">
+            {/* 9:16 Mini Viewport */}
+            <div className="sm:col-span-5 flex justify-center">
+              <div
+                className="relative w-44 rounded-2xl overflow-hidden bg-black border border-[var(--border-subtle)] shadow-xl flex items-center justify-center"
+                style={{ aspectRatio: "9/16" }}
+              >
+                {/* Simulated Ambient Blur */}
+                {fitMode === "ambient-blur" && (
+                  <img
+                    src={item.url}
+                    alt="ambient background"
+                    className="absolute inset-0 w-full h-full object-cover blur-md brightness-50 scale-125 pointer-events-none"
+                  />
+                )}
+
+                {/* Triple Stack Preview */}
+                {fitMode === "triple-stack" ? (
+                  <div className="absolute inset-0 flex flex-col justify-around py-3 px-1 pointer-events-none">
+                    {[0, 1, 2].map((k) => (
+                      <img
+                        key={k}
+                        src={item.url}
+                        alt="stack strip"
+                        className="w-full h-auto object-cover rounded shadow-md"
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  /* Standard Image with Transforms */
+                  <img
+                    src={item.url}
+                    alt={item.name}
+                    style={{
+                      transform: `scale(${zoom}) translate(${panX}%, ${panY}%) rotate(${rotation}deg)`,
+                      transition: "transform 0.15s ease",
+                    }}
+                    className={`relative z-10 max-w-full max-h-full ${
+                      fitMode === "cover" ? "w-full h-full object-cover" : "object-contain"
+                    }`}
+                  />
+                )}
+
+                <div className="absolute top-2 left-2 text-[9px] font-mono font-bold bg-black/70 text-white px-2 py-0.5 rounded-full border border-white/10 z-20">
+                  9:16 Framing
+                </div>
               </div>
-            )}
+            </div>
+
+            {/* Quick Framing Details */}
+            <div className="sm:col-span-7 space-y-3 text-xs">
+              <div>
+                <h4 className="font-semibold text-sm text-[var(--text-primary)]">
+                  Wide Image Framing Options
+                </h4>
+                <p className="text-[var(--text-secondary)] mt-0.5">
+                  Your Midjourney 4:1 image is wider than standard vertical video. Choose how to present it without awkward letterboxing:
+                </p>
+              </div>
+
+              {/* Framing Mode Pills */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {FRAMING_MODES.map((m) => {
+                  const isSelected = fitMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => updateFramingState({ fitMode: m.id })}
+                      className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        isSelected
+                          ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] font-semibold border-transparent shadow-sm"
+                          : "bg-[var(--bg-biscuit)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      <div className="font-bold text-xs">{m.label}</div>
+                      <div className="text-[10px] opacity-75 truncate mt-0.5">{m.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quick Actions */}
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  onClick={handleRotate}
+                  className="pill-btn-secondary text-xs flex items-center gap-1.5 !py-1.5"
+                  title="Rotate 90 degrees clockwise"
+                >
+                  <RotateCw className="w-3.5 h-3.5 text-[var(--accent-coral)]" />
+                  <span>Rotate 90° ({rotation}°)</span>
+                </button>
+
+                <button
+                  onClick={handleResetFraming}
+                  className="text-xs text-[var(--text-tertiary)] hover:text-[var(--accent-coral)] px-2 transition-colors cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Long Cut / Hero Hold Section */}
-          <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 space-y-3">
+          {/* MANUAL TRANSFORM & POSITION SLIDERS */}
+          <div className="bg-[var(--bg-biscuit)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Sliders className="w-4 h-4 text-[var(--accent-coral)]" />
+                <span>Manual Position & Scale Adjustments</span>
+              </span>
+              <button
+                onClick={handleApplyToAll}
+                className="pill-btn-primary !py-1 !px-3 text-xs flex items-center gap-1.5"
+                title="Apply this exact framing to all images in the sequence"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Apply to All Images</span>
+              </button>
+            </div>
+
+            {appliedAllNotice && (
+              <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-xl text-xs">
+                <Check className="w-3.5 h-3.5" />
+                <span>Applied framing settings to all {totalItems} images!</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              {/* Zoom Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Zoom / Scale:</span>
+                  <span className="font-mono font-bold text-[var(--text-primary)]">{zoom.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.6"
+                  max="2.5"
+                  step="0.05"
+                  value={zoom}
+                  onChange={(e) => updateFramingState({ zoom: parseFloat(e.target.value) })}
+                  className="w-full h-1.5 bg-[var(--bg-card)] rounded-full appearance-none cursor-pointer accent-[var(--accent-coral)]"
+                />
+              </div>
+
+              {/* Vertical Pan Y Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Vertical Pan (Y):</span>
+                  <span className="font-mono font-bold text-[var(--text-primary)]">{panY}%</span>
+                </div>
+                <input
+                  type="range"
+                  min="-60"
+                  max="60"
+                  step="2"
+                  value={panY}
+                  onChange={(e) => updateFramingState({ panY: parseInt(e.target.value, 10) })}
+                  className="w-full h-1.5 bg-[var(--bg-card)] rounded-full appearance-none cursor-pointer accent-[var(--accent-coral)]"
+                />
+              </div>
+
+              {/* Horizontal Pan X Slider */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Horizontal Pan (X):</span>
+                  <span className="font-mono font-bold text-[var(--text-primary)]">{panX}%</span>
+                </div>
+                <input
+                  type="range"
+                  min="-60"
+                  max="60"
+                  step="2"
+                  value={panX}
+                  onChange={(e) => updateFramingState({ panX: parseInt(e.target.value, 10) })}
+                  className="w-full h-1.5 bg-[var(--bg-card)] rounded-full appearance-none cursor-pointer accent-[var(--accent-coral)]"
+                />
+              </div>
+            </div>
+
+            {/* Quick Focal Presets */}
+            <div className="flex items-center gap-1.5 pt-1 text-[11px] text-[var(--text-secondary)]">
+              <span>Quick Focus:</span>
+              {[
+                { label: "Top", py: -35, px: 0 },
+                { label: "Center", py: 0, px: 0 },
+                { label: "Bottom", py: 35, px: 0 },
+                { label: "Left", py: 0, px: -35 },
+                { label: "Right", py: 0, px: 35 },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  onClick={() => updateFramingState({ panY: p.py, panX: p.px })}
+                  className="px-2 py-0.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* DURATION & HERO HOLD SECTION */}
+          <div className="bg-[var(--bg-biscuit)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Star className={`w-4 h-4 ${isHero ? "text-amber-400 fill-amber-400" : "text-slate-500"}`} />
-                <span className="text-sm font-semibold text-white">
-                  Hold this Image Longer ("Long Cut")
+                <Star className={`w-4 h-4 ${isHero ? "text-[var(--accent-coral)] fill-[var(--accent-coral)]" : "text-[var(--text-tertiary)]"}`} />
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Hero Hold ("Long Cut")
                 </span>
               </div>
 
               {isHero ? (
                 <button
                   onClick={() => onUpdateDuration(item.id, null)}
-                  className="text-xs text-amber-400 hover:underline cursor-pointer"
+                  className="text-xs text-[var(--accent-coral)] hover:underline cursor-pointer"
                 >
                   Reset to default ({globalDuration.toFixed(2)}s)
                 </button>
               ) : (
                 <button
-                  onClick={() => onUpdateDuration(item.id, 1.5)}
-                  className="px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 text-xs font-medium border border-amber-500/40 cursor-pointer"
+                  onClick={() => onUpdateDuration(item.id, 1.2)}
+                  className="pill-btn-biscuit text-xs !py-1"
                 >
                   + Make Hero Frame
                 </button>
               )}
             </div>
 
-            <p className="text-xs text-slate-400 leading-relaxed">
-              In fast-paced reels, viewers love when standout Midjourney artworks hold for 1-2 seconds while others flash rapidly.
+            <p className="text-[var(--text-secondary)]">
+              Hold this standout image longer (1–2 seconds) while other images flash rapidly with the beat.
             </p>
 
             {isHero && (
-              <div className="space-y-3 pt-2">
-                {/* Duration Slider */}
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-1.5">
-                    <span className="text-slate-400">Duration for this image:</span>
-                    <span className="font-mono font-bold text-amber-400 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-800/60">
-                      {item.duration.toFixed(2)} seconds
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.30"
-                    max="5.00"
-                    step="0.05"
-                    value={item.duration}
-                    onChange={(e) => onUpdateDuration(item.id, parseFloat(e.target.value))}
-                    className="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
-                  />
+              <div className="space-y-3 pt-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Hold Duration:</span>
+                  <span className="font-mono font-bold text-[var(--accent-coral)] bg-[var(--bg-card)] px-2.5 py-0.5 rounded-full border border-[var(--border-subtle)]">
+                    {item.duration.toFixed(2)}s
+                  </span>
                 </div>
+                <input
+                  type="range"
+                  min="0.30"
+                  max="4.00"
+                  step="0.05"
+                  value={item.duration}
+                  onChange={(e) => onUpdateDuration(item.id, parseFloat(e.target.value))}
+                  className="w-full h-1.5 bg-[var(--bg-card)] rounded-full appearance-none cursor-pointer accent-[var(--accent-coral)]"
+                />
 
-                {/* Hero Duration Presets */}
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] text-slate-500">Quick hold:</span>
+                  <span className="text-[11px] text-[var(--text-secondary)]">Presets:</span>
                   {HERO_PRESETS.map((p) => (
                     <button
                       key={p.val}
                       onClick={() => onUpdateDuration(item.id, p.val)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors cursor-pointer ${
-                        item.duration === p.val
-                          ? "bg-amber-500 text-black font-bold"
-                          : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      className={`px-2.5 py-1 rounded-full text-xs font-mono transition-colors cursor-pointer border ${
+                        Math.abs(item.duration - p.val) < 0.05
+                          ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] font-bold border-transparent"
+                          : "bg-[var(--bg-card)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       {p.label}
@@ -136,31 +415,31 @@ export default function ItemEditorModal({
             )}
           </div>
 
-          {/* Quick Actions (Reorder, Duplicate, Delete) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          {/* QUICK REORDER, DUPLICATE, DELETE ACTIONS */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
             <button
               onClick={() => onMove(index, index - 1)}
               disabled={index === 0}
-              className="flex items-center justify-center gap-1.5 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-300 text-xs font-medium cursor-pointer"
+              className="flex items-center justify-center gap-1.5 p-2 rounded-2xl bg-[var(--bg-biscuit)] hover:bg-[var(--bg-canvas)] disabled:opacity-30 text-[var(--text-primary)] font-medium border border-[var(--border-subtle)] cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5" />
               <span>Move Left</span>
             </button>
 
             <button
               onClick={() => onMove(index, index + 1)}
               disabled={index === totalItems - 1}
-              className="flex items-center justify-center gap-1.5 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-300 text-xs font-medium cursor-pointer"
+              className="flex items-center justify-center gap-1.5 p-2 rounded-2xl bg-[var(--bg-biscuit)] hover:bg-[var(--bg-canvas)] disabled:opacity-30 text-[var(--text-primary)] font-medium border border-[var(--border-subtle)] cursor-pointer"
             >
               <span>Move Right</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
 
             <button
               onClick={() => onDuplicate(item)}
-              className="flex items-center justify-center gap-1.5 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
+              className="flex items-center justify-center gap-1.5 p-2 rounded-2xl bg-[var(--bg-biscuit)] hover:bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border border-[var(--border-subtle)] cursor-pointer"
             >
-              <Copy className="w-4 h-4 text-purple-400" />
+              <Copy className="w-3.5 h-3.5 text-[var(--accent-coral)]" />
               <span>Duplicate</span>
             </button>
 
@@ -169,22 +448,24 @@ export default function ItemEditorModal({
                 onDelete(item.id);
                 onClose();
               }}
-              className="flex items-center justify-center gap-1.5 p-2 rounded-xl bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-900/40 text-xs font-medium cursor-pointer"
+              className="flex items-center justify-center gap-1.5 p-2 rounded-2xl bg-red-500/10 hover:bg-red-500/20 text-[var(--accent-coral)] font-medium border border-red-500/20 cursor-pointer"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>
             </button>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-800 bg-slate-950/60 flex justify-end">
+        <div className="px-6 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-biscuit)] flex items-center justify-between">
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            Changes save automatically
+          </span>
           <button
             onClick={onClose}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-medium text-xs cursor-pointer"
+            className="pill-btn-primary text-xs"
           >
-            <Check className="w-4 h-4" />
-            <span>Done</span>
+            Done
           </button>
         </div>
       </div>

@@ -199,6 +199,8 @@ async function exportWithWebCodecs({
         elapsedInSlide: slideInfo.elapsedInSlide,
         slideDuration: slideInfo.slideDuration,
         progress: slideInfo.progress,
+        currentItem: slideInfo.item,
+        nextItem: slideInfo.nextItem,
       });
     }
 
@@ -372,6 +374,8 @@ async function exportWithMediaRecorder({
             elapsedInSlide: slideInfo.elapsedInSlide,
             slideDuration: slideInfo.slideDuration,
             progress: slideInfo.progress,
+            currentItem: slideInfo.item,
+            nextItem: slideInfo.nextItem,
           });
         }
 

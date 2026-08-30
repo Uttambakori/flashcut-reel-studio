@@ -19,6 +19,7 @@ import {
   ArrowLeft,
   ArrowRight,
   GripVertical,
+  Crop,
 } from "lucide-react";
 
 export default function FileManager({
@@ -403,6 +404,18 @@ export default function FileManager({
                   ) : (
                     <Square className="w-3.5 h-3.5 text-white/80" />
                   )}
+                </button>
+
+                {/* Framing & Transform Button */}
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectItem(item, originalIndex);
+                  }}
+                  className="absolute top-2 right-9 p-1.5 rounded-full bg-black/60 backdrop-blur-sm text-white/80 hover:text-white hover:bg-black/80 border border-white/15 transition-transform cursor-pointer hover:scale-110 z-20"
+                  title="Adjust Framing & Aspect Ratio (Wide 4:1 to 9:16)"
+                >
+                  <Crop className="w-3.5 h-3.5" />
                 </button>
 
                 {/* Star Hero Button */}

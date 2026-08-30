@@ -43,7 +43,7 @@ export default function App() {
   const [imageElements, setImageElements] = useState(new Map());
   const [globalDuration, setGlobalDuration] = useState(0.20);
   const [aspectRatioKey, setAspectRatioKey] = useState("9:16");
-  const [fitMode, setFitMode] = useState("cover");
+  const [fitMode, setFitMode] = useState("ambient-blur");
   const [transitionEffect, setTransitionEffect] = useState("hard-cut");
 
   // Playback state
@@ -290,6 +290,28 @@ export default function App() {
     }
   };
 
+  const handleUpdateFraming = (id, framingConfig) => {
+    setItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, ...framingConfig } : it))
+    );
+    if (selectedItemForEdit && selectedItemForEdit.id === id) {
+      setSelectedItemForEdit((prev) => ({ ...prev, ...framingConfig }));
+    }
+  };
+
+  const handleApplyFramingToAll = (framingConfig) => {
+    if (framingConfig.fitMode) {
+      setFitMode(framingConfig.fitMode);
+    }
+    setItems((prev) =>
+      prev.map((it) => ({
+        ...it,
+        ...framingConfig,
+      }))
+    );
+  };
+
+
   const handleMoveItem = (fromIdx, toIdx) => {
     if (toIdx < 0 || toIdx >= items.length) return;
     const updated = [...items];
@@ -409,14 +431,27 @@ export default function App() {
               ))}
             </div>
 
-            {/* Image Fit Mode */}
-            <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)]">
-              <button
-                onClick={() => setFitMode(fitMode === "cover" ? "contain" : "cover")}
-                className="px-3 py-1 text-xs text-[var(--text-primary)] font-medium cursor-pointer"
-              >
-                {fitMode === "cover" ? "Fill Frame (Cover)" : "Fit + Blur"}
-              </button>
+            {/* Wide Image Framing Selector */}
+            <div className="flex items-center bg-[var(--bg-biscuit)] p-0.5 rounded-full border border-[var(--border-subtle)] text-xs">
+              {[
+                { id: "ambient-blur", label: "🌌 Ambient Blur" },
+                { id: "triple-stack", label: "🎞️ 3-Stack" },
+                { id: "cover", label: "🔍 Zoom Fill" },
+                { id: "contain", label: "⬛ Matte" },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => setFitMode(m.id)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                    fitMode === m.id
+                      ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] shadow-sm font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                  title={m.label}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -516,14 +551,30 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs pt-0.5 border-t border-[var(--border-subtle)]">
-              <span className="text-[var(--text-secondary)]">Fitting:</span>
-              <button
-                onClick={() => setFitMode(fitMode === "cover" ? "contain" : "cover")}
-                className="text-[var(--accent-coral)] font-medium hover:underline cursor-pointer"
-              >
-                {fitMode === "cover" ? "Fill Screen (Cover)" : "Fit + Ambient Blur"}
-              </button>
+            <div className="space-y-1 pt-1 border-t border-[var(--border-subtle)] text-xs">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Wide Image Framing:</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 bg-[var(--bg-biscuit)] p-1 rounded-xl border border-[var(--border-subtle)]">
+                {[
+                  { id: "ambient-blur", label: "🌌 Ambient" },
+                  { id: "triple-stack", label: "🎞️ 3-Stack" },
+                  { id: "cover", label: "🔍 Zoom" },
+                  { id: "contain", label: "⬛ Matte" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setFitMode(m.id)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                      fitMode === m.id
+                        ? "bg-[#18181b] dark:bg-white text-white dark:text-[#18181b] font-semibold"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -576,6 +627,8 @@ export default function App() {
           globalDuration={globalDuration}
           onClose={() => setSelectedItemForEdit(null)}
           onUpdateDuration={handleUpdateItemDuration}
+          onUpdateFraming={handleUpdateFraming}
+          onApplyFramingToAll={handleApplyFramingToAll}
           onMove={handleMoveItem}
           onDuplicate={handleDuplicateItem}
           onDelete={handleDeleteItem}

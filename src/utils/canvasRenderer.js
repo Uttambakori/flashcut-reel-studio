@@ -1,22 +1,30 @@
-// Canvas Rendering Engine for FlashCut Studio
-// Handles aspect ratios, 60fps rendering, transition effects, and frame computation.
+/**
+ * Canvas Video Renderer for FlashCut Pro
+ * Handles frame-by-frame rendering, transitions, aspect ratios,
+ * and advanced framing modes (Ambient Blur, Cinematic 3-Stack, Pan & Zoom, Rotation)
+ * specifically optimized for wide/panoramic Midjourney images in 9:16 vertical reels.
+ */
 
 export const ASPECT_RATIOS = {
-  "9:16": { width: 1080, height: 1920, label: "9:16 Reels / TikTok" },
-  "1:1": { width: 1080, height: 1080, label: "1:1 Square Feed" },
-  "4:5": { width: 1080, height: 1350, label: "4:5 Portrait Feed" },
-  "16:9": { width: 1920, height: 1080, label: "16:9 Landscape" },
+  "9:16": { width: 1080, height: 1920, label: "9:16 (Instagram Reel / TikTok / Shorts)" },
+  "1:1": { width: 1080, height: 1080, label: "1:1 (Square Post)" },
+  "16:9": { width: 1920, height: 1080, label: "16:9 (YouTube Landscape)" },
 };
 
 /**
- * Calculates cumulative timings for all items on the timeline.
+ * Calculates start and end timestamps for each item in the timeline.
  */
-export function calculateTimeline(items, globalDuration) {
+export function calculateTimeline(items, globalDuration = 0.2) {
+  if (!items || items.length === 0) {
+    return {
+      timeline: [],
+      totalDuration: 0,
+    };
+  }
+
   let currentTime = 0;
   const timeline = items.map((item, index) => {
-    const duration = (item.duration !== null && item.duration !== undefined && item.duration > 0)
-      ? item.duration
-      : globalDuration;
+    const duration = item.duration || globalDuration;
     const start = currentTime;
     const end = currentTime + duration;
     currentTime = end;
@@ -42,7 +50,6 @@ export function getSlideAtTime(timelineData, currentTime) {
   const { timeline, totalDuration } = timelineData;
   if (!timeline.length) return null;
 
-  // Handle looping or clamp to duration
   const loopedTime = totalDuration > 0 ? (currentTime % totalDuration) : 0;
 
   for (let i = 0; i < timeline.length; i++) {
@@ -77,6 +84,12 @@ export function getSlideAtTime(timelineData, currentTime) {
 
 /**
  * Draws a single frame onto a 2D canvas context.
+ * Supports:
+ * - 'ambient-blur': Fills vertical 9:16 space with blurred ambient background of the image
+ * - 'triple-stack': Stacks wide image 3 times vertically for cinematic TikTok/Reel split aesthetic
+ * - 'cover': Scales to fill screen
+ * - 'contain': Letterbox with matte background
+ * - Custom per-image transforms: panX, panY, zoom, rotation
  */
 export function renderFrame(ctx, options) {
   const {
@@ -84,25 +97,26 @@ export function renderFrame(ctx, options) {
     targetHeight,
     currentImage,
     nextImage,
-    fitMode = "cover", // 'cover' or 'contain'
+    fitMode = "ambient-blur", // 'ambient-blur', 'triple-stack', 'cover', 'contain'
     transitionEffect = "hard-cut", // 'hard-cut', 'white-flash', 'black-flash', 'zoom-pulse', 'dissolve'
-    flashDuration = 0.08, // in seconds
+    flashDuration = 0.08,
     elapsedInSlide = 0,
     slideDuration = 0.2,
     progress = 0,
+    currentItem = null,
+    nextItem = null,
   } = options;
 
   // Clear canvas
   ctx.clearRect(0, 0, targetWidth, targetHeight);
-  ctx.fillStyle = "#050608";
+  ctx.fillStyle = "#0c0c0e";
   ctx.fillRect(0, 0, targetWidth, targetHeight);
 
   if (!currentImage || !currentImage.complete || currentImage.naturalWidth === 0) {
-    // Placeholder while image loads
     ctx.fillStyle = "#1e222d";
     ctx.fillRect(0, 0, targetWidth, targetHeight);
     ctx.fillStyle = "#94a3b8";
-    ctx.font = "bold 32px sans-serif";
+    ctx.font = "bold 28px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("Loading Frame...", targetWidth / 2, targetHeight / 2);
@@ -112,24 +126,26 @@ export function renderFrame(ctx, options) {
   // Calculate zoom factor for zoom-pulse effect
   let scaleMultiplier = 1;
   if (transitionEffect === "zoom-pulse") {
-    // Subtle, punchy push-in over the cut duration
     scaleMultiplier = 1 + (0.05 * Math.sin(progress * Math.PI * 0.5));
   }
 
-  // 1. If fit mode is 'contain', draw a blurred background first
-  if (fitMode === "contain") {
-    ctx.save();
-    ctx.filter = "blur(30px) brightness(0.4)";
-    drawImageScaled(ctx, currentImage, targetWidth, targetHeight, "cover", 1.1);
-    ctx.restore();
-  }
+  // Determine effective framing mode (per-item override or global)
+  const effectiveMode = currentItem?.fitMode || fitMode || "ambient-blur";
+  const itemPanX = currentItem?.panX || 0; // -100 to 100
+  const itemPanY = currentItem?.panY || 0; // -100 to 100
+  const itemZoom = currentItem?.zoom || 1.0; // 0.5 to 3.0
+  const itemRotation = currentItem?.rotation || 0; // 0, 90, 180, 270
 
-  // 2. Draw current image
-  ctx.save();
-  drawImageScaled(ctx, currentImage, targetWidth, targetHeight, fitMode, scaleMultiplier);
-  ctx.restore();
+  // 1. Draw Background & Image according to framing mode
+  drawFramedImage(ctx, currentImage, targetWidth, targetHeight, {
+    mode: effectiveMode,
+    scale: scaleMultiplier * itemZoom,
+    panX: itemPanX,
+    panY: itemPanY,
+    rotation: itemRotation,
+  });
 
-  // 3. Handle Transitions
+  // 2. Transitions
   // White Flash
   if (transitionEffect === "white-flash") {
     const flashTime = Math.min(flashDuration, slideDuration * 0.4);
@@ -152,44 +168,162 @@ export function renderFrame(ctx, options) {
       ctx.restore();
     }
   }
-  // Dissolve (smooth cross-fade in the last 20% of the slide)
+  // Dissolve
   else if (transitionEffect === "dissolve" && nextImage && nextImage.complete && nextImage.naturalWidth > 0) {
-    const transitionWindow = 0.25; // last 25% of slide duration
+    const transitionWindow = 0.25;
     if (progress > (1 - transitionWindow) && slideDuration >= 0.25) {
       const dissolveAlpha = (progress - (1 - transitionWindow)) / transitionWindow;
+      const nextEffectiveMode = nextItem?.fitMode || fitMode || "ambient-blur";
       ctx.save();
       ctx.globalAlpha = Math.min(1, Math.max(0, dissolveAlpha));
-      drawImageScaled(ctx, nextImage, targetWidth, targetHeight, fitMode, 1);
+      drawFramedImage(ctx, nextImage, targetWidth, targetHeight, {
+        mode: nextEffectiveMode,
+        scale: 1,
+        panX: nextItem?.panX || 0,
+        panY: nextItem?.panY || 0,
+        rotation: nextItem?.rotation || 0,
+      });
       ctx.restore();
     }
   }
 }
 
 /**
- * Draws an image fitted to a target canvas with 'cover' or 'contain' rules and optional scaling.
+ * Renders an image onto the canvas based on framing rules:
+ * - 'ambient-blur': Fills vertical space with blurred ambient background
+ * - 'triple-stack': Stacks wide image 3 times vertically
+ * - 'cover': Zooms to fill
+ * - 'contain': Letterbox with clean black/matte borders
  */
-function drawImageScaled(ctx, img, targetW, targetH, mode = "cover", scale = 1) {
+function drawFramedImage(ctx, img, targetW, targetH, options = {}) {
+  const {
+    mode = "ambient-blur",
+    scale = 1.0,
+    panX = 0, // percentage -100 to 100
+    panY = 0, // percentage -100 to 100
+    rotation = 0, // degrees
+  } = options;
+
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
   if (!imgW || !imgH) return;
 
-  const hRatio = targetW / imgW;
-  const vRatio = targetH / imgH;
+  // MODE 1: TRIPLE-STACK (Viral split-screen for wide 4:1 or 16:9 images)
+  if (mode === "triple-stack") {
+    // Calculate proportional height for full width
+    const stripH = targetW * (imgH / imgW);
+    const spacing = 16;
+    const totalContentH = stripH * 3 + spacing * 2;
+    const startY = (targetH - totalContentH) / 2;
 
-  let ratio;
-  if (mode === "contain") {
-    ratio = Math.min(hRatio, vRatio);
-  } else {
-    // cover
-    ratio = Math.max(hRatio, vRatio);
+    // Draw dark blurred ambient background behind stacks
+    ctx.save();
+    ctx.filter = "blur(35px) brightness(0.35)";
+    ctx.drawImage(img, -targetW * 0.2, -targetH * 0.2, targetW * 1.4, targetH * 1.4);
+    ctx.restore();
+
+    // Draw 3 horizontal strips stacked vertically
+    for (let i = 0; i < 3; i++) {
+      const y = startY + i * (stripH + spacing);
+      ctx.save();
+      // Drop shadow for each strip
+      ctx.shadowColor = "rgba(0, 0, 0, 0.6)";
+      ctx.shadowBlur = 20;
+      ctx.shadowOffsetY = 6;
+      ctx.drawImage(img, 0, y, targetW, stripH);
+      ctx.restore();
+    }
+    return;
   }
 
-  ratio *= scale;
+  // MODE 2: AMBIENT BLUR (Blurred backdrop + centered crisp image)
+  if (mode === "ambient-blur" || mode === "contain-blur") {
+    // 1. Draw stretched, heavily blurred ambient background
+    ctx.save();
+    ctx.filter = "blur(40px) brightness(0.42) saturate(1.2)";
+    const bgScale = 1.25;
+    const bgW = targetW * bgScale;
+    const bgH = targetH * bgScale;
+    const bgX = (targetW - bgW) / 2;
+    const bgY = (targetH - bgH) / 2;
+    ctx.drawImage(img, bgX, bgY, bgW, bgH);
+    ctx.restore();
 
+    // 2. Draw crisp centered image with realistic drop shadow
+    const hRatio = targetW / imgW;
+    const vRatio = targetH / imgH;
+    const ratio = Math.min(hRatio, vRatio) * scale;
+    const renderW = imgW * ratio;
+    const renderH = imgH * ratio;
+
+    const offsetX = (panX / 100) * (targetW * 0.35);
+    const offsetY = (panY / 100) * (targetH * 0.35);
+    const posX = (targetW - renderW) / 2 + offsetX;
+    const posY = (targetH - renderH) / 2 + offsetY;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+    ctx.shadowBlur = 30;
+    ctx.shadowOffsetY = 8;
+
+    if (rotation !== 0) {
+      ctx.translate(targetW / 2 + offsetX, targetH / 2 + offsetY);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.drawImage(img, -renderW / 2, -renderH / 2, renderW, renderH);
+    } else {
+      ctx.drawImage(img, posX, posY, renderW, renderH);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // MODE 3: COVER (Full screen zoom-to-fill with pan support)
+  if (mode === "cover") {
+    const hRatio = targetW / imgW;
+    const vRatio = targetH / imgH;
+    const ratio = Math.max(hRatio, vRatio) * scale;
+    const renderW = imgW * ratio;
+    const renderH = imgH * ratio;
+
+    const extraW = Math.max(0, renderW - targetW);
+    const extraH = Math.max(0, renderH - targetH);
+    const offsetX = (panX / 100) * (extraW / 2);
+    const offsetY = (panY / 100) * (extraH / 2);
+
+    const posX = (targetW - renderW) / 2 + offsetX;
+    const posY = (targetH - renderH) / 2 + offsetY;
+
+    ctx.save();
+    if (rotation !== 0) {
+      ctx.translate(targetW / 2, targetH / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.drawImage(img, -renderW / 2, -renderH / 2, renderW, renderH);
+    } else {
+      ctx.drawImage(img, posX, posY, renderW, renderH);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // MODE 4: CONTAIN (Clean Letterbox with studio matte background)
+  const hRatio = targetW / imgW;
+  const vRatio = targetH / imgH;
+  const ratio = Math.min(hRatio, vRatio) * scale;
   const renderW = imgW * ratio;
   const renderH = imgH * ratio;
-  const centerShiftX = (targetW - renderW) / 2;
-  const centerShiftY = (targetH - renderH) / 2;
 
-  ctx.drawImage(img, centerShiftX, centerShiftY, renderW, renderH);
+  const offsetX = (panX / 100) * (targetW * 0.3);
+  const offsetY = (panY / 100) * (targetH * 0.3);
+  const posX = (targetW - renderW) / 2 + offsetX;
+  const posY = (targetH - renderH) / 2 + offsetY;
+
+  ctx.save();
+  if (rotation !== 0) {
+    ctx.translate(targetW / 2 + offsetX, targetH / 2 + offsetY);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.drawImage(img, -renderW / 2, -renderH / 2, renderW, renderH);
+  } else {
+    ctx.drawImage(img, posX, posY, renderW, renderH);
+  }
+  ctx.restore();
 }
